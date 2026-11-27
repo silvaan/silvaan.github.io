@@ -1,0 +1,76 @@
+---
+// GitHub Pages serves this for every path that has no page. Besides being the
+// site's "not found" page, it resolves short links: /l/<slug> is looked up in
+// the live Google Sheet (src/lib/shortlinks.ts) and redirected in the browser.
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Not found">
+  <script is:inline slot="head">
+    // Runs in <head>, before first paint, so a short link never flashes the
+    // "not found" title or text while the sheet is being read.
+    if (/^\/l\/[^/]+\/?$/.test(location.pathname)) {
+      document.documentElement.classList.add('shortlink');
+      document.title = 'Redirecting…';
+    }
+  </script>
+
+  <section class="nf-missing">
+    <h1>Not found</h1>
+    <p>There is nothing at this address. <a href="/">Back to the home page</a>.</p>
+  </section>
+  <div class="nf-resolving">
+    <span class="nf-spinner" aria-hidden="true"></span>
+    <p class="nf-status" aria-live="polite">Redirecting…</p>
+  </div>
+</BaseLayout>
+
+<style>
+  .nf-resolving { display: none; }
+  :global(html.shortlink) .nf-missing { display: none; }
+  :global(html.shortlink) .nf-resolving {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+    padding: 4rem 0;
+    color: var(--text-muted);
+  }
+  .nf-status { margin: 0; }
+  .nf-spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid var(--border-strong);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: nf-spin 0.8s linear infinite;
+  }
+  .nf-resolving.failed .nf-spinner { display: none; }
+  @keyframes nf-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .nf-spinner { animation-duration: 2.4s; }
+  }
+</style>
+
+<script>
+  import { resolveShortlink } from '../lib/shortlinks';
+
+  const m = location.pathname.match(/^\/l\/([^/]+)\/?$/);
+  if (m) {
+    const box = document.querySelector('.nf-resolving')!;
+    const status = box.querySelector('.nf-status')!;
+    const notFoundTitle = 'Not found · silvaan';
+    const showMissing = () => {
+      document.documentElement.classList.remove('shortlink');
+      document.title = notFoundTitle;
+    };
+    let slug = m[1];
+    try { slug = decodeURIComponent(slug); } catch {}
+    resolveShortlink(slug)
+      .then((url) => (url ? location.replace(url) : showMissing()))
+      .catch(() => {
+        box.classList.add('failed');
+        status.textContent = 'Could not load the link list right now. Please try again in a moment.';
+      });
+  }
+</script>
