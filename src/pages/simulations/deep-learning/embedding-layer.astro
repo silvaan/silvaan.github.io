@@ -1,0 +1,318 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Transport from '../../../components/sim/Transport.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+---
+
+<SimLayout
+  areaSlug="deep-learning"
+  title="The Embedding Layer"
+  description="A token ID becomes a one-hot vector, and multiplying it by a matrix just picks out one row: that row is the token's embedding. The matrix starts random and is learned, until words used alike sit together."
+  shortcuts={['run', 'reset', 'fullscreen']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <canvas
+          id="emb"
+          width="1000"
+          height="600"
+          role="img"
+          aria-label="Twelve words, each with its one-hot vector and its row of the embedding matrix E. The chosen word's one-hot has a 1 in its row, and that row of E is drawn as a point on a map of all twelve words, which gather by meaning as E is trained."
+        ></canvas>
+      </div>
+      <Caption
+        legend={[
+          { label: 'animals', color: '#5eead4' },
+          { label: 'royalty', color: '#c084fc' },
+          { label: 'vehicles', color: '#fbbf24' },
+          { label: 'food', color: '#f472b6' },
+        ]}
+        hint="Hover a word or a point to choose it"
+      />
+      <Result label="Nearest word" />
+    </div>
+
+    <div class="sim-panel">
+      <Transport running />
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      Choose a word: its one-hot vector <b>x</b> is 12 numbers with a single 1. In <b>x E</b> every row of E is
+      multiplied by 0 except one, so the result is simply that word's row. An embedding layer is a lookup table, and
+      real frameworks skip the multiplication and read the row directly. <Try id="lookup" />
+    </li>
+    <li>
+      One-hot vectors know nothing about meaning: any two of them are √2 apart and their dot product is 0, so cat is
+      as far from dog as from bread.
+    </li>
+    <li>
+      E starts random, so the map is scrambled and the nearest word means nothing. <Try id="scramble" />
+    </li>
+    <li>
+      E is learned like any other weight, here by predicting the word that comes next ("the cat sleeps", "the bus
+      parks"). Words followed by the same words get pushed to the same place, and the four groups gather on their own.
+      <Try id="train" />
+    </li>
+    <li>
+      Here each of 12 words gets 2 numbers, so a row is a point you can plot. A real model has around 50,000
+      <a href="/simulations/generative-ai/tokenization">tokens</a> and hundreds of numbers each: tens of millions of
+      weights, often its largest single layer. How to compare those vectors is in
+      <a href="/simulations/deep-learning/embeddings">Embeddings</a>.
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas } from '../../../lib/sim';
+  import { equation } from '../../../lib/equation';
+  import { stageInk, fixed } from '../../../lib/draw';
+  import { result, tries, transport, el } from '../../../lib/panel';
+  import { say, withAlpha, isLight, lerp } from '../../../lib/story';
+  import { cellColour } from '../../../lib/embedding';
+  import { Layer, WORDS, GROUP, NEXT, P } from '../../../lib/embedding-layer';
+
+  // Left, one row per word: the word, its one-hot vector (drawn as a column,
+  // the 1 in the word's own row) and its row of E. Right, every row of E as a
+  // point. The chosen word's row is carried across to its point.
+  const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
+  const END = 450, RATE = 30, LR = 0.012; // steps, steps per second, learning rate
+  const N = WORDS.length;
+
+  const canvas = el('emb') as HTMLCanvasElement;
+  const { ctx, W, H } = setupCanvas(canvas);
+  const { ink, inv } = stageInk(canvas);
+  const setEq = equation();
+  const setResult = result();
+  let light = isLight(canvas);
+  const GROUP_DARK = ['#5eead4', '#c084fc', '#fbbf24', '#f472b6'];
+  const GROUP_LIGHT = ['#0d9488', '#9333ea', '#d97706', '#db2777'];
+  const gc = (w: number) => (light ? GROUP_LIGHT : GROUP_DARK)[GROUP[w]];
+  const ACC = () => (light ? '#4f5bd5' : '#7c8cff');
+
+  let seed = 3;
+  let layer = new Layer(seed);
+  let acc = 0;
+  const S = { pick: 0 };
+
+  const tp = transport({
+    onRun: (on) => { if (on && layer.step >= END) fresh(); },
+    onReset: () => { fresh(); tp.setRunning(true); },
+  });
+  function fresh() {
+    seed += 1;
+    layer = new Layer(seed);
+    acc = 0;
+  }
+
+  // ---------- layout ----------
+  const T = { y: 96, rh: 36, wordX: 132, hotX: 168, hotW: 34, eX: 236, eW: 64 };
+  const rowY = (w: number) => T.y + w * T.rh;
+  const MAP = { x: 480, y: 70, w: 480, h: 470 };
+  let mapScale = 60;
+  const cx = MAP.x + MAP.w / 2, cy = MAP.y + MAP.h / 2;
+  const toMap = (e: number[]) => ({ x: cx + e[0] * mapScale, y: cy - e[1] * mapScale });
+
+  function mono(px: number, weight = 500) { ctx.font = `${weight} ${px}px ${MONO}`; }
+  function text(s: string, x: number, y: number, px: number, colour: string, align: CanvasTextAlign = 'center', weight = 500) {
+    mono(px, weight);
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = colour;
+    ctx.fillText(s, x, y);
+  }
+  function rr(x: number, y: number, w: number, h: number, r = 5) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  }
+
+  // ---------- the table: word, one-hot, row of E ----------
+  function drawTable() {
+    const hy = T.y - 34;
+    say(ctx, 'one-hot x', T.hotX + T.hotW / 2, hy, { colour: ink(0.55), size: 12.5, weight: 600, align: 'center' });
+    say(ctx, 'E', T.eX + T.eW, hy, { colour: ink(0.55), size: 12.5, weight: 600, align: 'center' });
+    say(ctx, `${N} × 2`, T.eX + T.eW, hy + 15, { colour: ink(0.35), size: 11, align: 'center' });
+    const scale = Math.max(1, ...layer.E.flat().map(Math.abs));
+    for (let w = 0; w < N; w++) {
+      const y = rowY(w), on = w === S.pick, mid = y + T.rh / 2;
+      if (on) {
+        ctx.fillStyle = withAlpha(ACC(), light ? 0.1 : 0.12);
+        rr(16, y + 2, T.eX + 2 * T.eW + 14 - 16, T.rh - 4, 8);
+        ctx.fill();
+      }
+      // the word
+      ctx.fillStyle = gc(w);
+      ctx.beginPath();
+      ctx.arc(26, mid, 4, 0, Math.PI * 2);
+      ctx.fill();
+      text(WORDS[w], T.wordX, mid, 15, ink(on ? 1 : 0.75), 'right', on ? 700 : 500);
+      // the one-hot of the chosen word, as a column: a 1 in its own row
+      const one = w === S.pick;
+      ctx.fillStyle = one ? ACC() : ink(0.05);
+      rr(T.hotX, y + 4, T.hotW, T.rh - 8);
+      ctx.fill();
+      text(one ? '1' : '0', T.hotX + T.hotW / 2, mid, 13, one ? (light ? '#fff' : '#0d0e12') : ink(0.3), 'center', one ? 700 : 400);
+      // the row of E; rows the 0s switch off fade
+      for (let j = 0; j < 2; j++) {
+        const x = T.eX + j * T.eW, v = layer.E[w][j];
+        rr(x + 2, y + 4, T.eW - 4, T.rh - 8);
+        ctx.fillStyle = ink(0.04);
+        ctx.fill();
+        ctx.fillStyle = cellColour(v, light, scale, on ? 1 : 0.45);
+        ctx.fill();
+        if (on) {
+          ctx.strokeStyle = ACC();
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        text(fixed(v, 2), x + T.eW / 2, mid, 12.5, ink(on ? 1 : 0.5), 'center', on ? 700 : 500);
+      }
+    }
+    // "x E =" under the table: the picked row comes out
+    const y = rowY(N) + 22, e = layer.E[S.pick];
+    say(ctx, 'x E =', T.hotX + T.hotW, y, { colour: ink(0.55), size: 14, weight: 600, align: 'right' });
+    text(`(${fixed(e[0], 2)}, ${fixed(e[1], 2)})`, T.eX + 6, y, 14, ACC(), 'left', 700);
+    say(ctx, `row ${S.pick} of E, nothing else`, T.eX + 6, y + 20, { colour: ink(0.4), size: 12 });
+  }
+
+  // ---------- the map: each row of E as a point ----------
+  type Rect = { x: number; y: number; w: number; h: number };
+  let pts: { x: number; y: number }[] = [];
+  function drawMap() {
+    // keep every point in view, easing the zoom so it never jumps
+    const reach = Math.max(1.5, ...layer.E.flat().map(Math.abs)) * 1.15;
+    mapScale = lerp(mapScale, Math.min(MAP.w, MAP.h) / 2 / reach, 0.08);
+    ctx.strokeStyle = ink(0.1);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(MAP.x, cy);
+    ctx.lineTo(MAP.x + MAP.w, cy);
+    ctx.moveTo(cx, MAP.y);
+    ctx.lineTo(cx, MAP.y + MAP.h);
+    ctx.stroke();
+    say(ctx, 'first number', MAP.x + MAP.w, cy - 10, { colour: ink(0.35), size: 11, align: 'right' });
+    say(ctx, 'second number', cx + 8, MAP.y + 4, { colour: ink(0.35), size: 11 });
+
+    pts = layer.E.map(toMap);
+    // the chosen row, carried from the table to its point
+    const p = pts[S.pick], sx = T.eX + 2 * T.eW + 8, sy = rowY(S.pick) + T.rh / 2;
+    ctx.strokeStyle = withAlpha(ACC(), 0.55);
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.bezierCurveTo(sx + 90, sy, p.x - 90, p.y, p.x - 9, p.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // labels placed where they do not collide
+    const placed: Rect[] = pts.map((q) => ({ x: q.x - 6, y: q.y - 6, w: 12, h: 12 }));
+    const hits = (r: Rect) => placed.some((o) => r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h);
+    const order = [...Array(N).keys()].sort((a, b) => (a === S.pick ? -1 : b === S.pick ? 1 : 0));
+    for (const w of order) {
+      const q = pts[w], on = w === S.pick;
+      ctx.fillStyle = gc(w);
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, on ? 7 : 5, 0, Math.PI * 2);
+      ctx.fill();
+      if (on) {
+        ctx.strokeStyle = ACC();
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, 11, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      mono(13, on ? 700 : 500);
+      const tw = ctx.measureText(WORDS[w]).width;
+      const tries = [[10, -8], [-10 - tw, -8], [10, 8], [-10 - tw, 8], [-tw / 2, -20], [-tw / 2, 20], [14, -22], [-14 - tw, 22]];
+      let best = tries[0];
+      for (const t of tries) {
+        if (!hits({ x: q.x + t[0], y: q.y + t[1] - 8, w: tw, h: 16 })) { best = t; break; }
+      }
+      placed.push({ x: q.x + best[0], y: q.y + best[1] - 8, w: tw, h: 16 });
+      ctx.lineWidth = 4;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = inv(0.85);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.strokeText(WORDS[w], q.x + best[0], q.y + best[1]);
+      ctx.fillStyle = on ? ink(1) : withAlpha(gc(w), 0.95);
+      ctx.fillText(WORDS[w], q.x + best[0], q.y + best[1]);
+    }
+
+    // why it sits there: what follows it in the corpus
+    const follows = NEXT.map((n, k) => [n, P[S.pick][k]] as const).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    say(ctx, `in the corpus, "${WORDS[S.pick]}" is followed by  ${follows.map(([n, v]) => `${n} ${Math.round(100 * v)}%`).join(' · ')}`, MAP.x + MAP.w / 2, H - 22, { colour: ink(0.5), size: 12.5, align: 'center' });
+    say(ctx, `step ${layer.step}`, W - 24, 22, { colour: ink(0.4), size: 12, align: 'right' });
+  }
+
+  function nearest(w: number) {
+    let best = -1, bd = Infinity;
+    for (let o = 0; o < N; o++) {
+      if (o === w) continue;
+      const d = Math.hypot(layer.E[w][0] - layer.E[o][0], layer.E[w][1] - layer.E[o][1]);
+      if (d < bd) { bd = d; best = o; }
+    }
+    return { w: best, d: bd };
+  }
+
+  function panelText() {
+    const n = nearest(S.pick), e = layer.E[S.pick], same = GROUP[n.w] === GROUP[S.pick];
+    setResult({
+      value: WORDS[n.w],
+      status: `${same ? 'same group as' : 'not like'} ${WORDS[S.pick]} · distance ${fixed(n.d, 2)}`,
+      colour: gc(n.w),
+      note: 'As one-hot vectors, every two words are √2 ≈ 1.41 apart, so none is nearer than another.',
+    });
+    setEq({
+      rule: ['e', '=', 'x\\,E', '=', 'E_{\\text{id}}'],
+      live: ['e', '=', [`\\operatorname{onehot}(${S.pick})\\,E`, ACC()], '=', `(${fixed(e[0], 2)},\\; ${fixed(e[1], 2)})`],
+    });
+  }
+
+  // ---------- the loop ----------
+  let before = 0;
+  function frame(now: number) {
+    light = isLight(canvas);
+    const dt = before ? Math.min(0.05, (now - before) / 1000) : 0;
+    before = now;
+    if (tp.running()) {
+      acc += dt * RATE;
+      while (acc >= 1 && layer.step < END) { layer.learn(LR); acc -= 1; }
+      if (layer.step >= END) { acc = 0; tp.setRunning(false); }
+    }
+    ctx.clearRect(0, 0, W, H);
+    drawTable();
+    drawMap();
+    panelText();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- input ----------
+  function pickAt(e: PointerEvent) {
+    const r = canvas.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.height) * H;
+    let w = -1;
+    if (x < T.eX + 2 * T.eW + 14 && y >= T.y && y < rowY(N)) w = Math.floor((y - T.y) / T.rh);
+    else {
+      let bd = 22;
+      pts.forEach((q, i) => { const d = Math.hypot(q.x - x, q.y - y); if (d < bd) { bd = d; w = i; } });
+    }
+    canvas.style.cursor = w >= 0 ? 'pointer' : '';
+    if (w >= 0) S.pick = w;
+  }
+  canvas.addEventListener('pointermove', pickAt);
+  canvas.addEventListener('pointerdown', pickAt);
+
+  tries({
+    lookup: () => { S.pick = 3; },
+    scramble: () => { fresh(); tp.setRunning(false); },
+    train: () => { fresh(); tp.setRunning(true); },
+  });
+
+  requestAnimationFrame(frame);
+</script>

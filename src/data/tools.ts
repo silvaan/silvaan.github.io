@@ -513,6 +513,14 @@ export const AREAS: Area[] = [
         status: 'live',
       },
       {
+        slug: 'embedding-layer',
+        title: 'The Embedding Layer',
+        description:
+          'A token ID becomes a one-hot vector, and multiplying it by a matrix just picks out one row: that row is the embedding. The matrix starts random and is learned, until words used alike sit together.',
+        href: '/simulations/deep-learning/embedding-layer',
+        status: 'live',
+      },
+      {
         slug: 'embeddings',
         title: 'Embeddings',
         description:
