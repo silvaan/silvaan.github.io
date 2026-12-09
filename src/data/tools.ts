@@ -932,6 +932,14 @@ export const AREAS: Area[] = [
         status: 'live',
       },
       {
+        slug: 'protein-shape',
+        title: 'The Shape of a Protein',
+        description:
+          'A protein is a chain of amino acids that folds into one precise shape. Watch real structures come together: hydrogen bonds wind the chain into helices and sheets, oily side chains hide from water in the core, and heat undoes it all.',
+        href: '/simulations/biology/protein-shape',
+        status: 'live',
+      },
+      {
         slug: 'turing-patterns',
         title: 'Turing Patterns',
         description:

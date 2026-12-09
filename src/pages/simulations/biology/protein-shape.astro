@@ -1,0 +1,887 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Seg from '../../../components/sim/Seg.astro';
+import Slider from '../../../components/sim/Slider.astro';
+import Transport from '../../../components/sim/Transport.astro';
+import Checks from '../../../components/sim/Checks.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+---
+
+<SimLayout
+  areaSlug="biology"
+  title="The Shape of a Protein"
+  description="A protein is a chain of amino acids that folds into one precise shape. Watch real structures come together: hydrogen bonds wind the chain into helices and sheets, oily side chains hide from water in the core, and heat undoes it all."
+  shortcuts={['run', 'reset', 'fullscreen', 'move']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <div class="ps-wrap">
+          <canvas id="psgl" aria-hidden="true"></canvas>
+          <canvas
+            id="ps"
+            width="1000"
+            height="640"
+            role="img"
+            aria-label="A real protein structure in 3D, drawn as a ribbon or as atoms, folding from a stretched chain into its shape. Below it, the same chain as a strip of amino acids in sequence."
+          ></canvas>
+        </div>
+      </div>
+      <Caption
+        legend={[
+          { label: 'α helix', color: '#f472b6', id: 'lg-a' },
+          { label: 'β strand', color: '#fbbf24', id: 'lg-b' },
+          { label: 'loose chain', color: '#94a3b8', id: 'lg-c' },
+        ]}
+        hint="Drag to turn · scroll to zoom · hover the protein or the strip to name an amino acid · double-click to reset the view"
+      />
+      <Result label="Real contacts in place" />
+    </div>
+
+    <div class="sim-panel">
+      <Transport running />
+      <Seg
+        id="prot"
+        label="Protein"
+        attr="p"
+        options={[
+          { value: 'ubiquitin', label: 'Ubiquitin' },
+          { value: 'myoglobin', label: 'Myoglobin' },
+          { value: 'gfp', label: 'GFP' },
+          { value: 'hemoglobin', label: 'Hemoglobin' },
+        ]}
+      />
+      <Slider id="heat" label="Heat" min={0} max={100} value={10} display="cool" hint={['cool', 'boiling']} />
+      <Checks
+        label="What holds it together"
+        items={[
+          { id: 'hb', label: 'Hydrogen bonds', checked: true },
+          { id: 'pk', label: 'Side chains packing', checked: true },
+        ]}
+      />
+      <Seg
+        id="draw"
+        label="Draw it as"
+        attr="d"
+        options={[
+          { value: 'ribbon', label: 'Ribbon' },
+          { value: 'atoms', label: 'Atoms' },
+        ]}
+      />
+      <div id="cut-box">
+        <Slider id="cut" label="Cut it open" min={0} max={100} value={0} display="whole" hint={['whole', 'to the back']} />
+      </div>
+      <Seg
+        id="col"
+        label="Colour by"
+        attr="c"
+        options={[
+          { value: 'structure', label: 'Helix &amp; sheet' },
+          { value: 'water', label: 'Oil &amp; water' },
+          { value: 'chain', label: 'Along the chain' },
+        ]}
+      />
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      A stretched chain has no shape at all. Within seconds short stretches wind into helices and pair into sheets,
+      because those bonds only need neighbours along the chain to meet. The ribbon widens exactly where they form.
+      Only then does the whole thing collapse. <Try id="fold" label="Fold it" />
+    </li>
+    <li>
+      The ribbon hides how full a protein is. Drawn as atoms it is a solid object, with grooves and bumps that other
+      molecules recognise by touch. <Try id="solid" />
+    </li>
+    <li>
+      Cut it open and colour it by oil and water: orange oily side chains crowd the core, blue water-loving ones line
+      the outside. Water pushing oil together is much of why a protein folds at all. <Try id="core" />
+    </li>
+    <li>
+      Switch the packing off and the helices survive, but nothing holds them in place: a string of rods, with no
+      overall shape. <Try id="nopack" />
+    </li>
+    <li>
+      Switch the hydrogen bonds off instead and it stays huddled, but the helices melt into a shapeless knot. Local
+      structure and overall shape are two jobs, done by two kinds of force. <Try id="nohb" />
+    </li>
+    <li>
+      Shape is function. Myoglobin's folds make a pocket that grips a heme, the flat red ring, with an oxygen molecule
+      on its iron. Unfold it and the pocket no longer exists. <Try id="pocket" />
+    </li>
+    <li>
+      GFP is a barrel around a chromophore, and the barrel is what lets it glow. Heat it and the light goes out with
+      the shape; cool it and the chain can often find its way back, as Anfinsen showed: the sequence alone holds the
+      instructions. <Try id="glow" />
+    </li>
+    <li>
+      Hemoglobin is four chains, two α and two β, that fit together into one machine with four hemes. Folding it from
+      scratch takes a while, because four chains have to find one another. <Try id="four" />
+    </li>
+    <li>
+      A warning about this model: it is told which pairs touch in the real structure, so it shows how a known shape
+      forms and falls apart. Working out the shape from the sequence alone is the much harder problem that AlphaFold
+      tackled. Its pace and its heat are not to scale, and each amino acid moves as a single bead, with its atoms
+      carried along. The shapes themselves are real, measured by X-ray crystallography (PDB 1UBQ, 1MBO, 1EMA, 4HHB).
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas } from '../../../lib/sim';
+  import { stageInk, roundRect } from '../../../lib/draw';
+  import { equation } from '../../../lib/equation';
+  import { segmented, slider, check, transport, result, tries, el } from '../../../lib/panel';
+  import { say, withAlpha, isLight, mix, clamp01 } from '../../../lib/story';
+  import { View } from '../../../lib/gl3d';
+  import { wasd } from '../../../lib/wasd';
+  import { ProteinRenderer, hexRgb } from '../../../lib/protein-gl';
+  import { decode, Chain } from '../../../lib/protein-model';
+  import type { Protein, ProteinData } from '../../../lib/protein-model';
+  import DATA from '../../../lib/protein-data.json';
+
+  // A real protein, one bead per amino acid, folding under a structure-based
+  // force field (lib/protein-model). This page turns the beads into a picture:
+  // a ribbon that only widens where a helix or strand has actually formed, and
+  // all the real atoms carried along on each residue's local frame.
+  const HELIX = '#f472b6', STRAND = '#fbbf24', LOOSE = '#94a3b8';
+  const OILY = '#f97316', WET = '#38bdf8', NEUTRAL = '#a8afbc';
+  /** Hemoglobin's chains in file order: α, β, α, β, each pair in two shades of one colour. */
+  const CHAINS = ['#f472b6', '#38bdf8', '#fbb6d9', '#93dcfb'];
+  const GFP_GREEN = '#4ade80';
+  const NAMES: Record<string, string> = {
+    A: 'Alanine', R: 'Arginine', N: 'Asparagine', D: 'Aspartate', C: 'Cysteine', Q: 'Glutamine', E: 'Glutamate',
+    G: 'Glycine', H: 'Histidine', I: 'Isoleucine', L: 'Leucine', K: 'Lysine', M: 'Methionine', F: 'Phenylalanine',
+    P: 'Proline', S: 'Serine', T: 'Threonine', W: 'Tryptophan', Y: 'Tyrosine', V: 'Valine',
+  };
+  const isOily = (c: string) => 'AVILMFWC'.includes(c);
+  const isCharged = (c: string) => 'RKDE'.includes(c);
+  /** United-atom radii: the structures leave out hydrogens, so each heavy atom carries their room. */
+  const RADIUS = [1.95, 1.75, 1.6, 1.95, 1.4];
+  /** Steps of the simulation per second, chosen so each protein folds at a watchable pace. */
+  const RATE: Record<string, number> = { ubiquitin: 1500, myoglobin: 4000, gfp: 5000, hemoglobin: 4000 };
+
+  const canvas = el('ps') as HTMLCanvasElement;
+  const glc = el('psgl') as HTMLCanvasElement;
+  const { ctx, W, H } = setupCanvas(canvas);
+  const { ink, inv, bg } = stageInk(canvas);
+  const setEq = equation();
+  const setResult = result();
+  let light = isLight(canvas);
+
+  const S = { prot: 'ubiquitin', draw: 'ribbon', colour: 'structure', heat: 10, cut: 0, hover: -1, hb: true, pk: true };
+  const heatT = (h: number) => 0.3 + 0.037 * h;
+
+  // ---------- the proteins ----------
+  const made = new Map<string, Protein>();
+  const proteinOf = (id: string) => {
+    if (!made.has(id)) made.set(id, decode((DATA as ProteinData[]).find((d) => d.id === id)!));
+    return made.get(id)!;
+  };
+  let P = proteinOf(S.prot);
+  let chain = new Chain(P);
+  /** How far each residue's helix or strand has formed, 0 to 1; eased for drawing. */
+  let form = new Float32Array(P.n);
+  /** The hydrogen-bond contacts of each residue. */
+  let hbOf: number[][] = [];
+  /** Each residue's colour, RGB. */
+  let col = new Float32Array(3 * P.n);
+  /** The ribbon's vertices: position, normal, colour. */
+  const SUB = 7, RING = 10;
+  let ribbonData = new Float32Array(0);
+  let atomData = new Float32Array(0);
+  /** Unit vector across the ribbon at each residue. */
+  let guide = new Float64Array(0);
+  /** The longest helix and strand, for their labels. */
+  let marks: { i: number; text: string; type: number }[] = [];
+  /** Each group's formation, eased (heme, oxygen). */
+  let groupOn: Float32Array = new Float32Array(0);
+  /** The three beads of GFP's chromophore. */
+  const isChromophore = (i: number) => P.id === 'gfp' && i >= chromoStart && i < chromoStart + 3;
+  let chromoStart = -1;
+  let glow = 0;
+
+  const R = new ProteinRenderer(glc, W, H);
+
+  function load(id: string) {
+    S.prot = id;
+    P = proteinOf(id);
+    chain = new Chain(P);
+    form = new Float32Array(P.n).fill(1);
+    col = new Float32Array(3 * P.n);
+    guide = new Float64Array(3 * P.n);
+    hbOf = Array.from({ length: P.n }, () => []);
+    for (let c = 0; c < P.nc; c++) {
+      if (P.ct[c] !== 1) continue;
+      hbOf[P.ci[c]].push(c);
+      hbOf[P.cj[c]].push(c);
+    }
+    ribbonData = new Float32Array(P.chains.reduce((s, [a, b]) => s + ((b - a) * SUB + 3) * RING, 0) * 9);
+    R.setRibbonTopology(P.chains.map(([a, b]) => (b - a) * SUB + 3), RING);
+    let groupAtoms = 0;
+    for (const g of P.groups) groupAtoms += g.el.length;
+    atomData = new Float32Array((P.nAtoms + groupAtoms) * 8);
+    groupOn = new Float32Array(P.groups.length).fill(1);
+    chromoStart = id === 'gfp' ? P.seq.indexOf('TYG') : -1;
+    glow = 1;
+    S.hover = -1;
+    // the longest helix and strand get a label
+    marks = [];
+    for (const type of [1, 2]) {
+      let best = -1, bestLen = 0, run = 0;
+      for (let i = 0; i <= P.n; i++) {
+        if (i < P.n && P.ss[i] === type) run++;
+        else {
+          if (run > bestLen) { bestLen = run; best = i - Math.ceil(run / 2); }
+          run = 0;
+        }
+      }
+      if (best >= 0) marks.push({ i: best, text: type === 1 ? 'α helix' : 'β strand', type });
+    }
+    chain.T = heatT(S.heat);
+    chain.hbonds = S.hb;
+    chain.packing = S.pk;
+    fit.r = 0;
+  }
+
+  // ---------- residue state ----------
+  function updateForm() {
+    const x = chain.x, N = P.native;
+    const dist = (a: Float64Array, i: number, j: number) => Math.hypot(a[3 * i] - a[3 * j], a[3 * i + 1] - a[3 * j + 1], a[3 * i + 2] - a[3 * j + 2]);
+    for (let i = 0; i < P.n; i++) {
+      let target = 0;
+      if (P.ss[i] === 1) {
+        // a helix has formed when its turns have closed
+        const a = Math.max(i - 2, 0), b = Math.min(i + 2, P.n - 1), a1 = Math.max(i - 1, 0), b1 = Math.min(i + 1, P.n - 1);
+        const off = Math.max(
+          Math.abs(dist(x, a, b) - dist(N, a, b)),
+          Math.abs(dist(x, a1, b) - dist(N, a1, b)),
+          Math.abs(dist(x, a, b1) - dist(N, a, b1))
+        );
+        target = clamp01(1.5 - off * 1.3);
+      } else if (P.ss[i] === 2) {
+        // a strand has formed when it has paired with its neighbour
+        let on = 0, all = 0;
+        for (let k = Math.max(0, i - 1); k <= Math.min(P.n - 1, i + 1); k++) {
+          for (const c of hbOf[k]) {
+            all++;
+            if (dist(x, P.ci[c], P.cj[c]) < P.r0[c] * 1.3) on++;
+          }
+        }
+        target = all ? clamp01((on / all) * 1.6) : 0;
+      }
+      form[i] += (target - form[i]) * 0.08;
+    }
+    P.groups.forEach((g, k) => {
+      // a pocket exists when the residues around it are where they belong
+      let on = 0, all = 0;
+      for (let a = 0; a < g.near.length; a += 2) {
+        for (let b = a + 1; b < g.near.length; b += 2) {
+          const dn = dist(N, g.near[a], g.near[b]);
+          all++;
+          if (Math.abs(dist(x, g.near[a], g.near[b]) - dn) < 2.5) on++;
+        }
+      }
+      const q = all ? on / all : 0;
+      groupOn[k] += (clamp01((q - 0.62) / 0.25) - groupOn[k]) * 0.06;
+    });
+    if (chromoStart >= 0) glow += (clamp01((chain.Q() - 0.55) / 0.3) - glow) * 0.05;
+  }
+
+  const rgb = (hex: string) => hexRgb(hex);
+  const C_GREEN = rgb(GFP_GREEN), C_DULL = rgb('#6f8f7c'), C_NEUTRAL = rgb(NEUTRAL);
+  const C_HEME = rgb('#dc2626'), C_IRON = rgb('#fb923c'), C_NITROGEN = rgb('#7dd3fc'), C_OXYGEN = rgb('#ff5c5c');
+  function updateColours() {
+    const ls = rgb(LOOSE), he = rgb(HELIX), st = rgb(STRAND), oil = rgb(OILY), wet = rgb(WET), neu = rgb(NEUTRAL);
+    for (let i = 0; i < P.n; i++) {
+      let c: [number, number, number];
+      if (S.colour === 'structure') {
+        const t = P.ss[i] === 1 ? he : P.ss[i] === 2 ? st : ls, f = P.ss[i] ? form[i] : 0;
+        c = [ls[0] + (t[0] - ls[0]) * f, ls[1] + (t[1] - ls[1]) * f, ls[2] + (t[2] - ls[2]) * f];
+      } else if (S.colour === 'water') {
+        const ch = P.seq[i];
+        c = isOily(ch) ? oil : ch === 'G' || ch === 'P' ? neu : wet;
+      } else if (P.chains.length > 1) {
+        c = rgb(CHAINS[P.chainOf[i] % CHAINS.length]);
+      } else {
+        // a rainbow from the start of the chain to its end
+        c = rainbow(i / (P.n - 1));
+      }
+      col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2];
+    }
+  }
+  const STOPS = ['#6366f1', '#38bdf8', '#34d399', '#facc15', '#fb7185'].map(rgb);
+  function rainbow(t: number): [number, number, number] {
+    const f = Math.min(0.9999, t) * (STOPS.length - 1), k = Math.floor(f), u = f - k;
+    const a = STOPS[k], b = STOPS[k + 1];
+    return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+  }
+  const hexOfResidue = (i: number) => `rgb(${Math.round(col[3 * i] * 255)},${Math.round(col[3 * i + 1] * 255)},${Math.round(col[3 * i + 2] * 255)})`;
+
+  // ---------- the ribbon ----------
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  /** Half-width and half-thickness of the ribbon at a residue. */
+  function halfWidth(i: number) { return P.ss[i] === 0 ? 0.32 : 0.32 + ((P.ss[i] === 1 ? 1.4 : 1.5) - 0.32) * form[i]; }
+  function halfThick(i: number) { return P.ss[i] === 0 ? 0.32 : 0.32 + (0.3 - 0.32) * form[i]; }
+
+  function buildGuides() {
+    const x = chain.x;
+    for (const [a, b] of P.chains) {
+      let px = 0, py = 0, pz = 1;
+      for (let i = a; i <= b; i++) {
+        const m = Math.max(a, i - 1), n = Math.min(b, i + 1);
+        const tx = x[3 * n] - x[3 * m], ty = x[3 * n + 1] - x[3 * m + 1], tz = x[3 * n + 2] - x[3 * m + 2];
+        const cx = x[3 * n] - 2 * x[3 * i] + x[3 * m], cy = x[3 * n + 1] - 2 * x[3 * i + 1] + x[3 * m + 1], cz = x[3 * n + 2] - 2 * x[3 * i + 2] + x[3 * m + 2];
+        let gx = ty * cz - tz * cy, gy = tz * cx - tx * cz, gz = tx * cy - ty * cx;
+        const l = Math.hypot(gx, gy, gz);
+        if (l < 1e-3 || i === a || i === b) { gx = px; gy = py; gz = pz; }
+        else { gx /= l; gy /= l; gz /= l; }
+        // keep the ribbon from flipping over from one residue to the next
+        if (gx * px + gy * py + gz * pz < 0) { gx = -gx; gy = -gy; gz = -gz; }
+        guide[3 * i] = gx; guide[3 * i + 1] = gy; guide[3 * i + 2] = gz;
+        px = gx; py = gy; pz = gz;
+      }
+    }
+  }
+
+  function buildRibbon() {
+    buildGuides();
+    const x = chain.x, out = ribbonData;
+    let w = 0;
+    const emit = (cx: number, cy: number, cz: number, ux: number, uy: number, uz: number, vx: number, vy: number, vz: number, a: number, b: number, c0: number, c1: number, c2: number) => {
+      for (let r = 0; r < RING; r++) {
+        const th = (r / RING) * Math.PI * 2, co = Math.cos(th), si = Math.sin(th);
+        out[w++] = cx + ux * a * co + vx * b * si;
+        out[w++] = cy + uy * a * co + vy * b * si;
+        out[w++] = cz + uz * a * co + vz * b * si;
+        const na = co / Math.max(a, 0.05), nb = si / Math.max(b, 0.05);
+        out[w++] = ux * na + vx * nb;
+        out[w++] = uy * na + vy * nb;
+        out[w++] = uz * na + vz * nb;
+        out[w++] = c0; out[w++] = c1; out[w++] = c2;
+      }
+    };
+    for (const [a, b] of P.chains) {
+      const L = (b - a) * SUB;
+      for (let k = -1; k <= L + 1; k++) {
+        const s = Math.max(0, Math.min(L, k));
+        const i = a + Math.min(b - a - 1, Math.floor(s / SUB));
+        const t = s / SUB - (i - a);
+        const i0 = Math.max(a, i - 1), i1 = i, i2 = i + 1, i3 = Math.min(b, i + 2);
+        const cr = (d: number) => {
+          const p0 = x[3 * i0 + d], p1 = x[3 * i1 + d], p2 = x[3 * i2 + d], p3 = x[3 * i3 + d];
+          return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
+        };
+        const dcr = (d: number) => {
+          const p0 = x[3 * i0 + d], p1 = x[3 * i1 + d], p2 = x[3 * i2 + d], p3 = x[3 * i3 + d];
+          return 0.5 * ((p2 - p0) + 2 * (2 * p0 - 5 * p1 + 4 * p2 - p3) * t + 3 * (3 * p1 - p0 - 3 * p2 + p3) * t * t);
+        };
+        const cx = cr(0), cy = cr(1), cz = cr(2);
+        let tx = dcr(0), ty = dcr(1), tz = dcr(2);
+        const tl = Math.hypot(tx, ty, tz) || 1;
+        tx /= tl; ty /= tl; tz /= tl;
+        const g = smooth(t);
+        let ux = guide[3 * i1] * (1 - g) + guide[3 * i2] * g;
+        let uy = guide[3 * i1 + 1] * (1 - g) + guide[3 * i2 + 1] * g;
+        let uz = guide[3 * i1 + 2] * (1 - g) + guide[3 * i2 + 2] * g;
+        const dt = ux * tx + uy * ty + uz * tz;
+        ux -= dt * tx; uy -= dt * ty; uz -= dt * tz;
+        const ul = Math.hypot(ux, uy, uz) || 1;
+        ux /= ul; uy /= ul; uz /= ul;
+        const vx = ty * uz - tz * uy, vy = tz * ux - tx * uz, vz = tx * uy - ty * ux;
+        let wa = halfWidth(i1) * (1 - g) + halfWidth(i2) * g;
+        let wb = halfThick(i1) * (1 - g) + halfThick(i2) * g;
+        // the last residue of a strand is an arrowhead
+        if (P.ss[i1] === 2 && P.ss[i2] !== 2) {
+          const f = form[i1];
+          wa = 0.32 + f * (2.5 * (1 - t) + 0.32 * t - 0.32);
+        }
+        // the two extra rings close the ends of the chain
+        if (k < 0 || k > L) { wa = 0.02; wb = 0.02; }
+        const c0 = col[3 * i1] * (1 - g) + col[3 * i2] * g, c1 = col[3 * i1 + 1] * (1 - g) + col[3 * i2 + 1] * g, c2 = col[3 * i1 + 2] * (1 - g) + col[3 * i2 + 2] * g;
+        emit(cx, cy, cz, ux, uy, uz, vx, vy, vz, wa, wb, c0, c1, c2);
+      }
+    }
+  }
+
+  // ---------- the atoms ----------
+  /** Writes a residue's atoms into the buffer at w, optionally only its side chain, and returns the new w. */
+  function residueAtoms(i: number, w: number, scale: number, side: boolean, atomMode: boolean) {
+    const x = chain.x, c = P.chainOf[i], [lo, hi] = P.chains[c];
+    const a = i === lo ? i : i === hi ? i - 2 : i - 1, b = i === lo ? i + 2 : i === hi ? i : i + 1, m = i === lo ? i + 1 : i === hi ? i - 1 : i;
+    let e1x = x[3 * b] - x[3 * a], e1y = x[3 * b + 1] - x[3 * a + 1], e1z = x[3 * b + 2] - x[3 * a + 2];
+    const l1 = Math.hypot(e1x, e1y, e1z) || 1;
+    e1x /= l1; e1y /= l1; e1z /= l1;
+    const ux = x[3 * m] - x[3 * a], uy = x[3 * m + 1] - x[3 * a + 1], uz = x[3 * m + 2] - x[3 * a + 2];
+    const vx = x[3 * b] - x[3 * m], vy = x[3 * b + 1] - x[3 * m + 1], vz = x[3 * b + 2] - x[3 * m + 2];
+    let e3x = uy * vz - uz * vy, e3y = uz * vx - ux * vz, e3z = ux * vy - uy * vx;
+    const l3 = Math.hypot(e3x, e3y, e3z) || 1;
+    e3x /= l3; e3y /= l3; e3z /= l3;
+    const e2x = e3y * e1z - e3z * e1y, e2y = e3z * e1x - e3x * e1z, e2z = e3x * e1y - e3y * e1x;
+    const ox = x[3 * i], oy = x[3 * i + 1], oz = x[3 * i + 2];
+    const out = atomData;
+    const chrom = isChromophore(i);
+    for (let k = P.atomStart[i]; k < P.atomStart[i + 1]; k++) {
+      const isSide = P.atomSide[k] === 1;
+      if (side && !isSide && !chrom) continue;
+      const l0 = P.atomLocal[3 * k] / 10, l1a = P.atomLocal[3 * k + 1] / 10, l2 = P.atomLocal[3 * k + 2] / 10;
+      out[w++] = ox + l0 * e1x + l1a * e2x + l2 * e3x;
+      out[w++] = oy + l0 * e1y + l1a * e2y + l2 * e3y;
+      out[w++] = oz + l0 * e1z + l1a * e2z + l2 * e3z;
+      if (chrom) {
+        // it only shines inside its barrel
+        for (let d = 0; d < 3; d++) out[w++] = C_DULL[d] + (C_GREEN[d] - C_DULL[d]) * glow;
+      } else if (S.colour === 'water' && atomMode && !isSide) {
+        out[w++] = C_NEUTRAL[0]; out[w++] = C_NEUTRAL[1]; out[w++] = C_NEUTRAL[2];
+      } else {
+        out[w++] = col[3 * i]; out[w++] = col[3 * i + 1]; out[w++] = col[3 * i + 2];
+      }
+      out[w++] = RADIUS[P.atomEl[k]] * scale;
+      out[w++] = chrom ? 0.55 * glow : 0;
+    }
+    return w;
+  }
+
+  function groupAtoms(w: number, scale: number) {
+    const x = chain.x, out = atomData;
+    P.groups.forEach((g, gi) => {
+      const on = groupOn[gi];
+      const [a, b, c] = g.anchors;
+      let e1x = x[3 * b] - x[3 * a], e1y = x[3 * b + 1] - x[3 * a + 1], e1z = x[3 * b + 2] - x[3 * a + 2];
+      const l1 = Math.hypot(e1x, e1y, e1z) || 1;
+      e1x /= l1; e1y /= l1; e1z /= l1;
+      const ux = x[3 * b] - x[3 * a], uy = x[3 * b + 1] - x[3 * a + 1], uz = x[3 * b + 2] - x[3 * a + 2];
+      const vx = x[3 * c] - x[3 * a], vy = x[3 * c + 1] - x[3 * a + 1], vz = x[3 * c + 2] - x[3 * a + 2];
+      let e3x = uy * vz - uz * vy, e3y = uz * vx - ux * vz, e3z = ux * vy - uy * vx;
+      const l3 = Math.hypot(e3x, e3y, e3z) || 1;
+      e3x /= l3; e3y /= l3; e3z /= l3;
+      const e2x = e3y * e1z - e3z * e1y, e2y = e3z * e1x - e3x * e1z, e2z = e3x * e1y - e3y * e1x;
+      const oxygen = g.kind === 'OXY';
+      g.el.forEach((el, k) => {
+        const l0 = g.local[3 * k], la = g.local[3 * k + 1], l2 = g.local[3 * k + 2];
+        out[w++] = x[3 * a] + l0 * e1x + la * e2x + l2 * e3x;
+        out[w++] = x[3 * a + 1] + l0 * e1y + la * e2y + l2 * e3y;
+        out[w++] = x[3 * a + 2] + l0 * e1z + la * e2z + l2 * e3z;
+        const c = oxygen ? C_OXYGEN : el === 4 ? C_IRON : el === 1 ? C_NITROGEN : C_HEME;
+        out[w++] = c[0]; out[w++] = c[1]; out[w++] = c[2];
+        out[w++] = RADIUS[el] * scale * (el === 4 ? 1.1 : 1) * smooth(clamp01(on));
+        out[w++] = oxygen ? 0.3 : el === 4 ? 0.4 : 0.08;
+      });
+    });
+    return w;
+  }
+
+  /** Where a group sits on stage, for its label. */
+  function groupCentre(gi: number): [number, number, number] {
+    const g = P.groups[gi];
+    let n = 0, cx = 0, cy = 0, cz = 0;
+    const offset = atomOffset(gi);
+    for (let k = 0; k < g.el.length; k++) {
+      cx += atomData[(offset + k) * 8]; cy += atomData[(offset + k) * 8 + 1]; cz += atomData[(offset + k) * 8 + 2];
+      n++;
+    }
+    return [cx / n, cy / n, cz / n];
+  }
+  let groupStart = 0;
+  const atomOffset = (gi: number) => {
+    let o = groupStart;
+    for (let k = 0; k < gi; k++) o += P.groups[k].el.length;
+    return o;
+  };
+
+  // ---------- the camera ----------
+  const view = new View();
+  view.tanY = 0.32;
+  view.aspect = W / H;
+  view.px = H;
+  const cam = { yaw: 1.2, pitch: 0.18, turned: false, zoom: 1, goalZoom: 1, fitR: 100 };
+  const fit = { r: 0 };
+
+  let down = false, lastX = 0, lastY = 0, pinch = 0;
+  const fingers = new Map<number, { x: number; y: number }>();
+  const local = (e: { clientX: number; clientY: number }) => {
+    const b = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - b.left) / b.width) * W, y: ((e.clientY - b.top) / b.height) * H };
+  };
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('pointerdown', (e) => {
+    const p = local(e);
+    fingers.set(e.pointerId, p);
+    down = true;
+    lastX = p.x; lastY = p.y;
+    pinch = 0;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const p = local(e);
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, p);
+    if (fingers.size === 2) {
+      const [a, b] = [...fingers.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      if (pinch) cam.goalZoom = Math.max(0.3, Math.min(5, cam.goalZoom * (d / pinch)));
+      pinch = d;
+    } else if (down) {
+      cam.turned = true;
+      cam.yaw -= (p.x - lastX) * 0.008;
+      cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + (p.y - lastY) * 0.008));
+      lastX = p.x; lastY = p.y;
+    } else hoverAt(p.x, p.y);
+  });
+  const up = (e: PointerEvent) => {
+    fingers.delete(e.pointerId);
+    pinch = 0;
+    const left = [...fingers.values()][0];
+    if (left) { lastX = left.x; lastY = left.y; }
+    down = fingers.size > 0;
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('pointerleave', () => { if (!down) S.hover = -1; });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    cam.goalZoom = Math.max(0.3, Math.min(5, cam.goalZoom * Math.exp(-e.deltaY * 0.0012)));
+  }, { passive: false });
+  canvas.addEventListener('dblclick', () => { cam.goalZoom = 1; cam.turned = false; });
+  // keys: W/S zoom, A/D turn round, Q/E lower and raise the eye
+  wasd((m, dt) => {
+    cam.goalZoom = Math.max(0.3, Math.min(5, cam.goalZoom * Math.exp(1.2 * dt * m.forward)));
+    if (m.right || m.up) cam.turned = true;
+    cam.yaw += 1.2 * dt * m.right;
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch + 0.9 * dt * m.up));
+  });
+
+  // ---------- the strip: the chain as a sequence ----------
+  const STRIP = { x: 22, y: H - 30, h: 16, w: W - 44, gap: 8 };
+  function stripGeom() {
+    const gaps = (P.chains.length - 1) * STRIP.gap;
+    return { tile: (STRIP.w - gaps) / P.n };
+  }
+  const tileX = (i: number) => STRIP.x + i * stripGeom().tile + P.chainOf[i] * STRIP.gap;
+
+  function hoverAt(px: number, py: number) {
+    if (py > STRIP.y - 6 && py < STRIP.y + STRIP.h + 6) {
+      const t = stripGeom().tile;
+      let best = -1;
+      for (let i = 0; i < P.n; i++) {
+        const x0 = tileX(i);
+        if (px >= x0 && px < x0 + t) { best = i; break; }
+      }
+      S.hover = best;
+      return;
+    }
+    let best = -1, bd = 26 * 26, bz = Infinity;
+    for (let i = 0; i < P.n; i++) {
+      const q = view.project([chain.x[3 * i], chain.x[3 * i + 1], chain.x[3 * i + 2]], W, H);
+      if (!q) continue;
+      const d = (q.x - px) ** 2 + (q.y - py) ** 2;
+      // the nearest to the pointer, and among close ones the nearest to the eye
+      if (d < bd - 6 || (d < bd + 6 && q.z < bz)) { bd = d; best = i; bz = q.z; }
+    }
+    S.hover = best;
+  }
+
+  function drawStrip() {
+    const t = stripGeom().tile;
+    for (let i = 0; i < P.n; i++) {
+      const x0 = tileX(i);
+      ctx.fillStyle = hexOfResidue(i);
+      ctx.globalAlpha = S.hover === i ? 1 : 0.82;
+      ctx.fillRect(x0, STRIP.y, Math.max(0.6, t - (t > 3 ? 1 : 0)), STRIP.h);
+      if (t >= 11) say(ctx, P.seq[i], x0 + t / 2 - 0.5, STRIP.y + STRIP.h / 2 + 0.5, { colour: '#111318', size: 10, weight: 700, align: 'center' });
+    }
+    ctx.globalAlpha = 1;
+    if (S.hover >= 0) {
+      const x0 = tileX(S.hover);
+      ctx.strokeStyle = ink(0.95);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x0 - 1, STRIP.y - 2, Math.max(2, t) + 1, STRIP.h + 4);
+    }
+    say(ctx, 'the same chain, as a sequence', STRIP.x, STRIP.y - 10, { colour: ink(0.42), size: 11 });
+  }
+
+  // ---------- labels ----------
+  function card(i: number) {
+    const ch = P.seq[i], name = NAMES[ch], kind = isOily(ch) ? 'oily' : isCharged(ch) ? 'charged' : ch === 'G' || ch === 'P' ? 'neutral' : 'water-loving';
+    const b = P.burial[i];
+    const num = i - P.chains[P.chainOf[i]][0] + 1;
+    const where = b > 75 ? 'buried inside' : b > 40 ? 'half buried' : 'on the surface';
+    const text = `${name} ${num}  ·  ${kind}  ·  ${where} in the folded protein`;
+    const tw = (ctx.font = "500 12.5px Inter, sans-serif", ctx.measureText(text).width);
+    const cx = Math.max(tw / 2 + 14, Math.min(W - tw / 2 - 14, tileX(i) + stripGeom().tile / 2)), cy = STRIP.y - 34;
+    ctx.fillStyle = inv(0.88);
+    roundRect(ctx, cx - tw / 2 - 10, cy - 13, tw + 20, 26, 6);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.16);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    say(ctx, text, cx, cy, { colour: ink(0.92), size: 12.5, align: 'center' });
+    const q = view.project([chain.x[3 * i], chain.x[3 * i + 1], chain.x[3 * i + 2]], W, H);
+    if (q) {
+      ctx.strokeStyle = ink(0.9);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, 9, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  const tag = (text: string, x: number, y: number, colour: string, alpha = 1) =>
+    say(ctx, text, x, y, { colour: light ? colour : mix(colour, '#ffffff', 0.45), alpha, size: 13, weight: 650, align: 'center', halo: inv(0.85) });
+
+  function drawLabels() {
+    const header = `${P.name}`;
+    say(ctx, header, 24, 28, { colour: ink(0.92), size: 15, weight: 650 });
+    const chains = P.chains.length > 1 ? `${P.chains.length} chains, ` : '';
+    say(ctx, `${chains}${P.n} amino acids  ·  ${P.nAtoms.toLocaleString('en-US')} atoms  ·  PDB ${P.pdb}`, 24, 48, { colour: ink(0.5), size: 12 });
+
+    // labels stay out of the way until the thing they name exists
+    const placed: [number, number][] = [];
+    P.groups.forEach((g, k) => {
+      if (groupOn[k] < 0.5) return;
+      const c = groupCentre(k), q = view.project(c, W, H);
+      if (!q) return;
+      const oxygen = g.kind === 'OXY';
+      const x = q.x + (oxygen ? 26 : 0), y = q.y + (oxygen ? -18 : 28);
+      tag(oxygen ? 'O₂' : 'heme', x, y, oxygen ? '#ff8a8a' : light ? '#b91c1c' : '#f87171', smooth((groupOn[k] - 0.5) * 2));
+      placed.push([x, y]);
+    });
+    if (S.colour === 'structure' && S.draw === 'ribbon') {
+      for (const m of marks) {
+        const a = form[m.i];
+        if (a < 0.5) continue;
+        const q = view.project([chain.x[3 * m.i], chain.x[3 * m.i + 1], chain.x[3 * m.i + 2]], W, H);
+        if (!q || placed.some(([x, y]) => Math.abs(x - q.x) < 70 && Math.abs(y - (q.y - 20)) < 26)) continue;
+        tag(m.text, q.x, q.y - 20, m.type === 1 ? HELIX : STRAND, smooth((a - 0.5) * 2));
+      }
+    }
+    // GFP's light
+    if (chromoStart >= 0 && glow > 0.03) {
+      const m = chromoStart + 1, q = view.project([chain.x[3 * m], chain.x[3 * m + 1], chain.x[3 * m + 2]], W, H);
+      if (q) {
+        const r = view.pxPer(q.z) * 24 * glow;
+        const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+        const a = (light ? 0.5 : 0.55) * glow;
+        g.addColorStop(0, withAlpha(GFP_GREEN, a));
+        g.addColorStop(0.4, withAlpha(GFP_GREEN, a * 0.35));
+        g.addColorStop(1, withAlpha(GFP_GREEN, 0));
+        ctx.save();
+        if (!light) ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(q.x, q.y, r, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.restore();
+        if (S.colour === 'structure' && glow > 0.5) tag('chromophore', q.x, q.y + 30, light ? '#15803d' : GFP_GREEN, smooth((glow - 0.5) * 2));
+      }
+    }
+    // the scale
+    const pxA = view.pxPer(cam.fitR);
+    const nm = pxA * 10 >= 30 ? 1 : pxA * 50 >= 30 ? 5 : 10;
+    const len = pxA * 10 * nm, sx = W - 24 - len, sy = 44;
+    ctx.strokeStyle = ink(0.55);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(sx + len, sy);
+    ctx.stroke();
+    say(ctx, `${nm} nm`, sx + len / 2, sy - 11, { colour: ink(0.55), size: 11.5, align: 'center' });
+  }
+
+  // ---------- the panel ----------
+  const setProt = segmented('prot', (v) => { load(v); showLegend(); });
+  const setDraw = segmented('draw', (v) => { S.draw = v; showDraw(); });
+  const setCol = segmented('col', (v) => { S.colour = v; showLegend(); });
+  const heatLabel = (h: number) => (h < 22 ? 'cool' : h < 42 ? 'warm' : h < 60 ? 'hot' : 'boiling');
+  const setHeat = slider('heat', (v) => { S.heat = v; chain.T = heatT(v); }, heatLabel);
+  const setCut = slider('cut', (v) => { S.cut = v; }, (v) => (v === 0 ? 'whole' : `${v}%`));
+  const setHb = check('hb', (on) => { S.hb = on; chain.hbonds = on; });
+  const setPk = check('pk', (on) => { S.pk = on; chain.packing = on; });
+  const tp = transport({ onReset: () => { stretchIt(); showLegend(); tp.setRunning(true); } });
+  const resetBtn = document.getElementById('reset');
+  if (resetBtn) resetBtn.textContent = 'Stretch it out';
+
+  function stretchIt(seed = 1 + Math.floor(Math.random() * 1e6)) {
+    chain.reseed(seed);
+    chain.stretch();
+    form.fill(0);
+    groupOn.fill(0);
+    glow = 0;
+  }
+  function showDraw() { el('cut-box').style.display = S.draw === 'atoms' ? '' : 'none'; }
+  function showLegend() {
+    const rows: Record<string, [string, string][]> = {
+      structure: [['α helix', HELIX], ['β strand', STRAND], ['loose chain', LOOSE]],
+      water: [['oily side chain', OILY], ['water-loving side chain', WET], ['backbone, glycine, proline', NEUTRAL]],
+      chain: P.chains.length > 1 ? [['two α chains', CHAINS[0]], ['two β chains', CHAINS[1]], ['', 'transparent']] : [['start of the chain', '#6366f1'], ['middle', '#34d399'], ['end', '#fb7185']],
+    };
+    (['lg-a', 'lg-b', 'lg-c'] as const).forEach((id, k) => {
+      const r = rows[S.colour][k], e = el(id);
+      e.innerHTML = r[0];
+      e.style.setProperty('--dot', r[1]);
+      e.style.display = r[0] ? '' : 'none';
+    });
+  }
+
+  function put(o: { prot?: string; draw?: string; colour?: string; heat?: number; cut?: number; hb?: boolean; pk?: boolean; start?: 'native' | 'stretch' }) {
+    S.hb = o.hb ?? true; setHb(S.hb);
+    S.pk = o.pk ?? true; setPk(S.pk);
+    if (o.prot && o.prot !== S.prot) { load(o.prot); setProt.select(o.prot); }
+    if (o.draw) { S.draw = o.draw; setDraw.select(o.draw); showDraw(); }
+    if (o.colour) { S.colour = o.colour; setCol.select(o.colour); }
+    if (o.heat !== undefined) { S.heat = o.heat; chain.T = heatT(o.heat); setHeat(o.heat); }
+    if (o.cut !== undefined) { S.cut = o.cut; setCut(o.cut); }
+    chain.hbonds = S.hb;
+    chain.packing = S.pk;
+    if (o.start === 'native') {
+      chain.toNative();
+      form.fill(1);
+      groupOn.fill(1);
+      glow = 1;
+    }
+    if (o.start === 'stretch') stretchIt();
+    tp.setRunning(true);
+    showLegend();
+  }
+
+  tries({
+    fold: () => put({ prot: 'ubiquitin', draw: 'ribbon', colour: 'structure', heat: 10, cut: 0, start: 'stretch' }),
+    solid: () => put({ draw: 'atoms', colour: 'chain', heat: 10, cut: 0, start: 'native' }),
+    core: () => put({ prot: 'myoglobin', draw: 'atoms', colour: 'water', heat: 4, cut: 50, start: 'native' }),
+    nopack: () => put({ prot: 'myoglobin', draw: 'ribbon', colour: 'structure', heat: 10, cut: 0, pk: false, start: 'native' }),
+    nohb: () => put({ prot: 'myoglobin', draw: 'ribbon', colour: 'structure', heat: 10, cut: 0, hb: false, start: 'native' }),
+    pocket: () => put({ prot: 'myoglobin', draw: 'ribbon', colour: 'structure', heat: 10, cut: 0, start: 'native' }),
+    glow: () => put({ prot: 'gfp', draw: 'ribbon', colour: 'structure', heat: 75, cut: 0, start: 'native' }),
+    four: () => put({ prot: 'hemoglobin', draw: 'ribbon', colour: 'chain', heat: 10, cut: 0, start: 'native' }),
+  });
+
+  // ---------- what is happening, in words ----------
+  function explain(q: number, hb: number, pk: number, off: number) {
+    const hot = S.heat >= 42;
+    const pct = `${Math.round(q * 100)}%`;
+    if (!chain.hbonds && !chain.packing) return { value: pct, status: 'Nothing holds it', note: 'With no bonds and no packing there is only a chain, wandering at random.' };
+    if (!chain.packing) return { value: pct, status: 'Pieces without a shape', note: 'Helices stand on their own hydrogen bonds, but only side chains packing together can fix them against one another.' };
+    if (!chain.hbonds) return { value: pct, status: 'A shapeless huddle', note: 'Side chains still crowd together, but without hydrogen bonds the helices and sheets melt away.' };
+    if (q > 0.8 && off > (P.chains.length > 1 ? 9 : 6)) return { value: pct, status: 'Not quite the real shape', note: 'Most contacts are right, but a piece of the chain sits in the wrong place, and it may take a while to slip free. In a cell, chaperone proteins rescue chains like this.' };
+    if (q > 0.82) return { value: pct, status: 'Folded', note: hot ? 'Heat shakes it, but the many small bonds still hold, for now.' : 'Each contact is weak; together they hold every atom in its place, and that is the shape.' };
+    if (hot) return { value: pct, status: q < 0.4 ? 'Melted' : 'Melting', note: 'The bonds that make the shape are weak, so heat breaks them, and the chain is left a loose coil.' };
+    if (S.heat >= 22) return { value: pct, status: 'Partly folded', note: 'At this heat contacts keep forming and breaking, so it cannot settle. Cool it and it can finish.' };
+    if (hb > pk + 0.12) return { value: pct, status: 'Folding', note: 'Local structure comes first: helices and hairpins only need nearby stretches of chain to meet.' };
+    return { value: pct, status: 'Folding', note: 'Now the pieces are finding one another, and the oily side chains are burying themselves.' };
+  }
+
+  // ---------- the loop ----------
+  let before = 0;
+  let spent = 0.05, credit = 0, off = 0, untilRmsd = 0;
+  function frame(now: number) {
+    const real = before ? Math.min(0.05, (now - before) / 1000) : 0;
+    before = now;
+    light = isLight(canvas);
+
+    if (tp.running()) {
+      // as many steps as this protein's pace asks for, within what the machine can do in a frame
+      credit = Math.min(credit + RATE[S.prot] * real, 400);
+      const budget = Math.floor(9 / Math.max(spent, 0.005));
+      const steps = Math.min(Math.floor(credit), budget);
+      const t0 = performance.now();
+      for (let k = 0; k < steps; k++) chain.step();
+      if (steps > 0) spent += ((performance.now() - t0) / steps - spent) * 0.1;
+      credit -= steps;
+      if (credit > budget * 2) credit = budget * 2;
+    }
+    updateForm();
+    updateColours();
+
+    // the camera keeps everything in view, and backs off faster than it closes in
+    let far = 0;
+    for (let i = 0; i < 3 * P.n; i += 3) far = Math.max(far, Math.hypot(chain.x[i], chain.x[i + 1], chain.x[i + 2]));
+    const target = (far * 0.94 + 3) / view.tanY;
+    fit.r = fit.r === 0 ? target : fit.r + (target - fit.r) * (target > fit.r ? 0.12 : 0.025);
+    cam.zoom += (cam.goalZoom - cam.zoom) * 0.14;
+    cam.fitR = fit.r / cam.zoom;
+    if (!cam.turned && !down) cam.yaw += real * 0.12;
+    view.orbit([0, 0, 0], cam.fitR, cam.yaw, cam.pitch);
+    // the strip takes the bottom of the stage, so the protein sits a little above the middle
+    const lift = 16 / view.pxPer(cam.fitR);
+    view.eye = [view.eye[0] - view.up[0] * lift, view.eye[1] - view.up[1] * lift, view.eye[2] - view.up[2] * lift];
+
+    // what to draw
+    const atomsMode = S.draw === 'atoms';
+    let w = 0;
+    if (atomsMode) {
+      for (let i = 0; i < P.n; i++) w = residueAtoms(i, w, 0.96, false, true);
+    } else {
+      if (chromoStart >= 0) for (let i = chromoStart; i < chromoStart + 3; i++) w = residueAtoms(i, w, 0.5, true, false);
+      if (S.hover >= 0 && !isChromophore(S.hover)) w = residueAtoms(S.hover, w, 0.55, true, false);
+    }
+    groupStart = w / 8;
+    w = groupAtoms(w, atomsMode ? 0.96 : 0.58);
+    if (!atomsMode) buildRibbon();
+
+    const bgc = hexRgb(bg());
+    R.draw({
+      view, bg: bgc,
+      fogNear: Math.max(1, cam.fitR - far - 4),
+      fogFar: cam.fitR + far + 4,
+      cut: atomsMode && S.cut > 0 ? cam.fitR - far - 3 + (2 * (far + 3) * S.cut) / 100 : 0,
+    }, atomsMode ? null : ribbonData, atomData, w / 8);
+
+    ctx.clearRect(0, 0, W, H);
+    drawLabels();
+    drawStrip();
+    if (S.hover >= 0) card(S.hover);
+
+    const q = chain.Q(), hb = chain.Q(1), pk = chain.Q(0);
+    if (--untilRmsd <= 0) { off = chain.rmsd(); untilRmsd = 15; }
+    setResult(explain(q, hb, pk, off));
+    setEq({
+      rule: ['E =', ['E_{\\text{hydrogen bonds}}', HELIX], '+', ['E_{\\text{side chains}}', OILY], '+ E_{\\text{chain}}'],
+      live: [
+        ['\\text{hydrogen bonds } ' + Math.round(hb * 100) + '\\%', HELIX],
+        '\\quad',
+        ['\\text{side chains } ' + Math.round(pk * 100) + '\\%', OILY],
+      ],
+    });
+    requestAnimationFrame(frame);
+  }
+
+  load(S.prot);
+  showDraw();
+  showLegend();
+  // a seed that folds cleanly, for the first thing a visitor sees
+  stretchIt(32);
+  requestAnimationFrame(frame);
+</script>
+
+<style>
+  .ps-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1000 / 640;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--stage-bg);
+  }
+  .ps-wrap canvas {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    border-radius: 0;
+  }
+  #psgl {
+    pointer-events: none;
+  }
+  #ps {
+    background: transparent !important;
+    cursor: grab;
+    touch-action: none;
+  }
+  #ps:active {
+    cursor: grabbing;
+  }
+</style>
