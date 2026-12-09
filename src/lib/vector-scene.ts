@@ -3,6 +3,7 @@
 // zoom / drag-a-tip pointer handling, and the panel controls both pages use.
 
 import { setupCanvas, makeText } from './sim';
+import { wasd } from './wasd';
 import { fixed } from './draw';
 import { type Vector3 as Vec, len, mul, AXIS } from './vector-geometry';
 
@@ -135,7 +136,8 @@ export function createScene(
 
   /**
    * Orbit in a spatial view, drag arrowheads in a flat one; drag empty space
-   * (or shift-drag) to pan, scroll to zoom about the pointer.
+   * (or shift-drag) to pan, scroll to zoom about the pointer. In a spatial
+   * view the keys move the camera too: W/S zoom, A/D orbit, Q/E tilt.
    */
   function pointer(o: { flat: () => boolean; hit?: (m: { x: number; y: number }) => string | null; drag?: (id: string, world: Vec) => void }) {
     let action: 'orbit' | 'pan' | 'drag' | null = null;
@@ -185,6 +187,12 @@ export function createScene(
         cam.pan.y += m.y - now.y;
       }
     }, { passive: false });
+    wasd((k, dt) => {
+      if (o.flat()) return;
+      cam.zoom = Math.max(0.4, Math.min(4, cam.zoom * Math.exp(1.2 * dt * k.forward)));
+      cam.yaw += 1.2 * dt * k.right;
+      cam.pitch = Math.max(-1.3, Math.min(1.3, cam.pitch - 0.9 * dt * k.up));
+    });
     idleCursor();
     return { refreshCursor: () => idleCursor() };
   }

@@ -4,6 +4,7 @@
 // sampled on a grid. Pages bring their own physics; this only draws.
 
 import { textPx } from './sim';
+import { wasd } from './wasd';
 
 export type Vec = { x: number; y: number; z: number };
 export type RGB = [number, number, number];
@@ -176,6 +177,22 @@ export function orbitControls(
     },
     { passive: false }
   );
+}
+
+/**
+ * Keyboard wiring for the same camera: W/S zoom in and out, A/D orbit round,
+ * Q/E lower and raise the viewpoint, with the clamps the pointer uses.
+ * `changed` runs after every move, so a page can redraw or tighten a clamp;
+ * `active` can say no while the page shows a flat view.
+ */
+export function orbitKeys(cam: Camera3D, changed: () => void, active: () => boolean = () => true) {
+  wasd((m, dt) => {
+    if (!active()) return;
+    cam.zoom = Math.max(0.35, Math.min(5.5, cam.zoom * Math.exp(1.2 * dt * m.forward)));
+    cam.yaw += 1.2 * dt * m.right;
+    cam.pitch = Math.max(-1.45, Math.min(1.45, cam.pitch - 0.9 * dt * m.up));
+    changed();
+  });
 }
 
 export function line3(ctx: CanvasRenderingContext2D, cam: Camera3D, a: Vec, b: Vec, color: string, width = 1.2) {

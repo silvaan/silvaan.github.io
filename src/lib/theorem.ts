@@ -3,6 +3,8 @@
 // an irregular region tiled with little elements, each element carrying its own
 // spin or leak, and every interior edge walked twice in opposite directions.
 
+import { wasd } from './wasd';
+
 export type V2 = { x: number; y: number };
 export type V3 = { x: number; y: number; z: number };
 
@@ -312,6 +314,17 @@ export function orbit(
     canvas.removeEventListener('pointermove', move);
     canvas.removeEventListener('pointerup', up);
   };
+}
+
+/** Keys for the same camera: W/S closer and farther, A/D round, Q/E lower and higher. */
+export function orbitKeys(cam: Cam, redraw: () => void, opts: { enabled?: () => boolean } = {}) {
+  wasd((m, dt) => {
+    if (opts.enabled && !opts.enabled()) return;
+    cam.dist = Math.max(2.4, Math.min(14, cam.dist * Math.exp(-1.2 * dt * m.forward)));
+    cam.yaw += 1.2 * dt * m.right;
+    cam.pitch = Math.max(-1.35, Math.min(1.35, cam.pitch - 0.9 * dt * m.up));
+    redraw();
+  });
 }
 
 // ---------------------------------------------------------------------------

@@ -287,7 +287,8 @@ function installKeyboard(stage: Element) {
     if (e.key === ' ' || e.key === 'Spacebar') {
       if (clickIfPresent('run') || clickIfPresent('play')) e.preventDefault();
     } else if (e.key === 's' || e.key === 'S') {
-      clickIfPresent('step');
+      // a sim that flies its camera with WASD keeps s for moving back
+      if (!document.documentElement.dataset.wasd) clickIfPresent('step');
     } else if (e.key === 'r' || e.key === 'R') {
       clickIfPresent('reset');
     } else if (e.key === 'f' || e.key === 'F') {
