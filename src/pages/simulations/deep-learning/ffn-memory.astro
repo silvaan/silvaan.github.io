@@ -1,0 +1,560 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Seg from '../../../components/sim/Seg.astro';
+import Slider from '../../../components/sim/Slider.astro';
+import Checks from '../../../components/sim/Checks.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+import Predict from '../../../components/sim/Predict.astro';
+import { PROMPTS } from '../../../lib/ffn-memory';
+---
+
+<SimLayout
+  areaSlug="deep-learning"
+  title="Feed-Forward as Memory"
+  description="A transformer's feed-forward layer is two matrices with a ReLU between them. Read the rows of the first as keys and the columns of the second as values, and it becomes a memory: patterns in the context fire keys, and each fired key adds its value to the next-token guess."
+  shortcuts={['fullscreen']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <canvas
+          id="ffn"
+          width="1000"
+          height="600"
+          role="img"
+          aria-label="Left, the context vector x of a prompt and six keys drawn as arrows, each with the region where it fires. Middle, the six memories: the pattern each key detects, how strongly it fires and the tokens its value pushes up. Right, the next-token probabilities. In the matrices view the same numbers are shown as W_in, the ReLU and W_out."
+        ></canvas>
+      </div>
+      <Caption hint="Click a prompt dot or drag x · click a memory to switch it off" />
+      <Result label="Next token" />
+    </div>
+
+    <div class="sim-panel">
+      <Seg
+        id="view"
+        label="View"
+        options={[
+          { value: 'memory', label: 'As memories' },
+          { value: 'matrix', label: 'As matrices' },
+        ]}
+      />
+      <Seg id="prompt" label="Prompt" options={PROMPTS.map((p) => ({ value: p.id, label: p.text }))} />
+      <Slider id="thr" label="Key threshold" min={0.3} max={0.95} step={0.01} value={0.75} display="0.75" hint={['fires broadly', 'picky']} />
+      <Checks items={[{ id: 'ffnon', label: 'Feed-forward layer on', checked: true }]} />
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      Pick "The capital of France is". One key points the same way as its context vector, so that memory
+      <b>fires</b>, and its value pushes up "Paris". The other keys point elsewhere and stay at zero. <Try id="france" />
+    </li>
+    <li>
+      The output is a <b>sum of values</b>, each weighted by how strongly its key fired. "The capital of this country
+      is" sits between France and Japan: both of those memories fire a little, and so does a broad one for any capital,
+      so the guess is split between cities. <Try id="blend" />
+    </li>
+    <li>
+      <Predict
+        q="Switch off the memory for '…capital of France'. What does the model now say after 'The capital of France is'?"
+        options={['Still Paris, just as sure', 'A capital, but it no longer knows which']}
+        answer={1}
+        run="ablate"
+      >
+        Only the broad capital memory is left, and its value favours every capital equally. The fact "Paris" lived in
+        one memory: remove it and the model still knows a city comes next, but not which. <Try id="ablate" />
+      </Predict>
+    </li>
+    <li>
+      "Hello, how are" matches no key, so every memory stays at zero and the layer adds nothing: the guess is just
+      what reached it from below. The ReLU makes the memory <b>sparse</b>: most memories are silent for any one
+      context. <Try id="nothing" />
+    </li>
+    <li>
+      Lower the threshold and keys fire for contexts further from them, so more memories blend into each guess; raise
+      it and each memory answers only its own pattern. <Try id="broad" />
+    </li>
+    <li>
+      Switch to the matrices: it is the same computation, <b>W<sub>out</sub> ReLU(W<sub>in</sub> x − b)</b>. Each row
+      of W<sub>in</sub> is a key, each column of W<sub>out</sub> a value, and the ReLU's output says how much each
+      memory fired. Unlike <a href="/simulations/deep-learning/attention">attention</a>, the keys and values are
+      weights fixed in training, not computed from the context, and there is no softmax, so memories add up instead of
+      competing. <Try id="matrices" />
+    </li>
+    <li>
+      A real layer is far bigger: in GPT-2 small x has 768 numbers and each of its 12 layers holds 3,072 of these
+      memories. Studying them, Geva and colleagues (2021) found keys that respond to recognisable patterns in the text
+      so far, and values in the upper layers that raise the tokens likely to follow those patterns. Editing these
+      weights is one way to change a fact a model has learned.
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas } from '../../../lib/sim';
+  import { equation } from '../../../lib/equation';
+  import { stageInk, fixed, arrow } from '../../../lib/draw';
+  import { result, tries, el, segmented, slider, check } from '../../../lib/panel';
+  import { say, withAlpha, isLight } from '../../../lib/story';
+  import { cellColour } from '../../../lib/embedding';
+  import { TOKENS, MEMORIES, PROMPTS, keyOf, biasOf, valueOf, promptX, matrices, run } from '../../../lib/ffn-memory';
+
+  const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
+  const NM = MEMORIES.length, NT = TOKENS.length;
+
+  const canvas = el('ffn') as HTMLCanvasElement;
+  const { ctx, W, H } = setupCanvas(canvas);
+  const { ink, inv } = stageInk(canvas);
+  const setEq = equation();
+  const setResult = result();
+  let light = isLight(canvas);
+
+  const MEM_DARK = ['#7c8cff', '#f472b6', '#fbbf24', '#5eead4', '#60a5fa', '#c084fc'];
+  const MEM_LIGHT = ['#4f5bd5', '#db2777', '#d97706', '#0d9488', '#2563eb', '#9333ea'];
+  const mc = (i: number) => (light ? MEM_LIGHT : MEM_DARK)[i];
+  const ACC = () => (light ? '#b45309' : '#fbbf24');
+
+  const S = {
+    view: 'memory' as 'memory' | 'matrix',
+    x: promptX(PROMPTS[0]) as [number, number],
+    prompt: PROMPTS[0].id as string | null,
+    t: 0.75,
+    ffn: true,
+    off: new Set<number>(),
+    hover: -1,
+    hoverPrompt: -1,
+  };
+
+  // ---------- layout ----------
+  const MAP = { x: 18, y: 84, w: 384, h: 496 };
+  const C = { x: MAP.x + MAP.w / 2, y: MAP.y + MAP.h / 2 + 10 }, R = 150;
+  const toPx = (p: [number, number]) => ({ x: C.x + p[0] * R, y: C.y - p[1] * R });
+  const TAB = { x: 420, y: 112, w: 392, rh: 74 };
+  const OUT = { x: 830, y: 112, rh: 50 };
+  const rowY = (i: number) => TAB.y + i * TAB.rh;
+
+  function mono(px: number, weight = 500) { ctx.font = `${weight} ${px}px ${MONO}`; }
+  function text(s: string, x: number, y: number, px: number, colour: string, align: CanvasTextAlign = 'left', weight = 500) {
+    mono(px, weight);
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = colour;
+    ctx.fillText(s, x, y);
+  }
+  function rr(x: number, y: number, w: number, h: number, r = 5) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+  }
+
+  // ---------- the prompt, with the guess in its blank ----------
+  function drawPrompt(pass: ReturnType<typeof run>) {
+    const top = pass.probs.indexOf(Math.max(...pass.probs));
+    const p = PROMPTS.find((q) => q.id === S.prompt);
+    const words = p ? `“${p.text}` : 'your own context vector x  →';
+    mono(17, 600);
+    const tw = ctx.measureText(words + ' ').width, gw = ctx.measureText(TOKENS[top] + (p ? '”' : '')).width;
+    const x0 = W / 2 - (tw + gw) / 2;
+    text(words, x0, 36, 17, ink(0.85), 'left', 600);
+    text(TOKENS[top] + (p ? '”' : ''), x0 + tw, 36, 17, ACC(), 'left', 700);
+    ctx.fillStyle = withAlpha(ACC(), 0.6);
+    ctx.fillRect(x0 + tw, 48, gw - (p ? 8 : 0), 2);
+  }
+
+  // ---------- left: the context space with the keys ----------
+  /** The part of the map rectangle where k̂·x ≥ c (in map units), as a polygon. */
+  function region(i: number) {
+    const m = MEMORIES[i], a = (m.angle * Math.PI) / 180, kx = Math.cos(a), ky = Math.sin(a);
+    const c = S.t * m.reach;
+    const corners: [number, number][] = [
+      [MAP.x, MAP.y], [MAP.x + MAP.w, MAP.y], [MAP.x + MAP.w, MAP.y + MAP.h], [MAP.x, MAP.y + MAP.h],
+    ];
+    const side = (p: [number, number]) => (kx * (p[0] - C.x)) / R + (ky * (C.y - p[1])) / R - c;
+    const out: [number, number][] = [];
+    for (let k = 0; k < 4; k++) {
+      const p = corners[k], q = corners[(k + 1) % 4], sp = side(p), sq = side(q);
+      if (sp >= 0) out.push(p);
+      if (sp * sq < 0) {
+        const f = sp / (sp - sq);
+        out.push([p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]);
+      }
+    }
+    return out;
+  }
+
+  function drawMap(pass: ReturnType<typeof run>) {
+    say(ctx, 'context vector x', MAP.x + 4, MAP.y - 2, { colour: ink(0.7), size: 13, weight: 600 });
+    say(ctx, '2 of its numbers, at the last token', MAP.x + 4, MAP.y + 16, { colour: ink(0.4), size: 11 });
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(MAP.x, MAP.y + 26, MAP.w, MAP.h - 26);
+    ctx.clip();
+    // where each key fires
+    for (let i = 0; i < NM; i++) {
+      const poly = region(i);
+      if (poly.length < 3) continue;
+      // shaded only where it matters: the memory under the pointer, and those firing now
+      const on = S.hover === i, a = S.off.has(i) ? 0 : on ? 0.2 : pass.fire[i] > 0 ? 0.08 + 0.1 * Math.min(1, pass.fire[i]) : 0;
+      ctx.fillStyle = withAlpha(mc(i), a);
+      ctx.beginPath();
+      poly.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.fill();
+      // the threshold line
+      ctx.strokeStyle = withAlpha(mc(i), on ? 0.7 : 0.25);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 4]);
+      const m = MEMORIES[i], a2 = (m.angle * Math.PI) / 180, c = S.t * m.reach;
+      const px = C.x + Math.cos(a2) * c * R, py = C.y - Math.sin(a2) * c * R, dx = -Math.sin(a2) * 600, dy = -Math.cos(a2) * 600;
+      ctx.beginPath();
+      ctx.moveTo(px - dx, py - dy);
+      ctx.lineTo(px + dx, py + dy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // axes and the unit circle
+    ctx.strokeStyle = ink(0.1);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(MAP.x, C.y);
+    ctx.lineTo(MAP.x + MAP.w, C.y);
+    ctx.moveTo(C.x, MAP.y + 26);
+    ctx.lineTo(C.x, MAP.y + MAP.h);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(C.x, C.y, R, 0, Math.PI * 2);
+    ctx.stroke();
+    // the keys
+    for (let i = 0; i < NM; i++) {
+      const k = keyOf(MEMORIES[i]), s = 0.25; // drawn at a quarter of their length
+      const tip = toPx([k[0] * s, k[1] * s]);
+      const dim = S.off.has(i) ? 0.25 : 1;
+      ctx.strokeStyle = withAlpha(mc(i), (S.hover === i ? 1 : 0.8) * dim);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.lineWidth = S.hover === i ? 2.5 : 1.8;
+      arrow(ctx, C.x, C.y, tip.x, tip.y, 8);
+      const lx = C.x + (tip.x - C.x) * 1.12, ly = C.y + (tip.y - C.y) * 1.12;
+      text(`k${i + 1}`, lx, ly, 13, withAlpha(mc(i), dim), 'center', 700);
+    }
+    // the prompts
+    PROMPTS.forEach((p, j) => {
+      const q = toPx(promptX(p)), on = S.prompt === p.id;
+      ctx.fillStyle = ink(on ? 0.95 : 0.5);
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, on ? 4 : 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (j === S.hoverPrompt && !on) {
+        say(ctx, p.text, q.x + 9, q.y - 12, { colour: ink(0.85), size: 12, halo: inv(0.9) });
+      }
+    });
+    // x itself
+    const xp = toPx(S.x);
+    ctx.strokeStyle = ACC();
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(C.x, C.y);
+    ctx.lineTo(xp.x, xp.y);
+    ctx.stroke();
+    ctx.fillStyle = ACC();
+    ctx.beginPath();
+    ctx.arc(xp.x, xp.y, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = inv(0.9);
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    say(ctx, 'x', xp.x + 11, xp.y + 12, { colour: ACC(), size: 15, weight: 700, halo: inv(0.85) });
+    ctx.restore();
+    say(ctx, 'a key fires where x lies past its dashed line', MAP.x + MAP.w / 2, MAP.y + MAP.h + 8, { colour: ink(0.4), size: 11, align: 'center' });
+  }
+
+  // ---------- middle: the memories ----------
+  function chips(i: number, x: number, y: number, maxX: number, dim: number) {
+    const v = valueOf(MEMORIES[i]).map((val, j) => [j, val] as const).filter(([, val]) => val !== 0).sort((a, b) => b[1] - a[1]);
+    let cx = x;
+    for (const [j, val] of v) {
+      const s = `${val > 0 ? '+' : '−'}${TOKENS[j]}`;
+      mono(11.5, 600);
+      const w = ctx.measureText(s).width + 10;
+      if (cx + w > maxX) break;
+      rr(cx, y - 10, w, 20, 10);
+      ctx.fillStyle = withAlpha(val > 0 ? mc(i) : ink(1), (val > 0 ? 0.16 : 0.07) * dim);
+      ctx.fill();
+      text(s, cx + w / 2, y, 11.5, val > 0 ? withAlpha(mc(i), dim) : ink(0.5 * dim), 'center', 600);
+      cx += w + 4;
+    }
+  }
+
+  function drawMemories(pass: ReturnType<typeof run>) {
+    const hy = TAB.y - 22, fx = TAB.x + 276;
+    say(ctx, 'memory: key pattern → value', TAB.x + 8, hy, { colour: ink(0.55), size: 12, weight: 600 });
+    say(ctx, 'fires m', fx, hy, { colour: ink(0.55), size: 12, weight: 600 });
+    const mmax = Math.max(1.2, ...pass.fire);
+    for (let i = 0; i < NM; i++) {
+      const y = rowY(i), mid = y + TAB.rh / 2, off = S.off.has(i), f = pass.fire[i];
+      const dim = off ? 0.35 : f > 0 ? 1 : 0.55;
+      if (S.hover === i || f > 0) {
+        rr(TAB.x, y + 4, TAB.w, TAB.rh - 8, 8);
+        ctx.fillStyle = withAlpha(mc(i), S.hover === i ? 0.12 : 0.06);
+        ctx.fill();
+      }
+      // the key's pattern, and under it the tokens its value pushes
+      text(`${i + 1}`, TAB.x + 14, mid - 13, 13, withAlpha(mc(i), dim), 'center', 700);
+      say(ctx, MEMORIES[i].pattern, TAB.x + 30, mid - 13, { colour: ink(0.9 * dim), size: 13, weight: 600 });
+      chips(i, TAB.x + 30, mid + 14, fx - 12, dim);
+      if (off) {
+        ctx.strokeStyle = ink(0.4);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(TAB.x + 30, mid - 13);
+        ctx.lineTo(fx - 16, mid - 13);
+        ctx.stroke();
+      }
+      // how strongly it fires: m = ReLU(k·x − b)
+      const bw = TAB.w - (fx - TAB.x) - 10;
+      rr(fx, mid - 17, bw, 8, 4);
+      ctx.fillStyle = ink(0.07);
+      ctx.fill();
+      if (f > 0) {
+        rr(fx, mid - 17, Math.max(4, (bw * f) / mmax), 8, 4);
+        ctx.fillStyle = mc(i);
+        ctx.fill();
+      }
+      text(off ? 'off' : fixed(f, 2), fx, mid + 1, 12.5, f > 0 ? ink(0.95) : ink(0.35), 'left', f > 0 ? 700 : 500);
+      if (!off) say(ctx, `${fixed(pass.match[i], 2)} − ${fixed(biasOf(MEMORIES[i], S.t), 2)}`, fx, mid + 18, { colour: ink(0.4), size: 10.5 });
+    }
+    say(ctx, 'FFN(x) = Σ m · v, added to the guess', TAB.x + TAB.w / 2, rowY(NM) + 14, { colour: ink(0.45), size: 12, align: 'center' });
+  }
+
+  // ---------- right: the next token ----------
+  function drawOutput(pass: ReturnType<typeof run>) {
+    say(ctx, 'next token', OUT.x, TAB.y - 22, { colour: ink(0.55), size: 12, weight: 600 });
+    const top = pass.probs.indexOf(Math.max(...pass.probs));
+    const order = [...TOKENS.keys()];
+    for (const j of order) {
+      const y = OUT.y + j * OUT.rh, mid = y + OUT.rh / 2, p = pass.probs[j], b = pass.baseProbs[j];
+      text(TOKENS[j], OUT.x, mid - 8, 13, j === top ? ACC() : ink(0.8), 'left', j === top ? 700 : 500);
+      const bx = OUT.x, bw = 120;
+      rr(bx, mid + 3, bw, 7, 3.5);
+      ctx.fillStyle = ink(0.06);
+      ctx.fill();
+      rr(bx, mid + 3, Math.max(2, bw * p), 7, 3.5);
+      ctx.fillStyle = j === top ? ACC() : ink(0.55);
+      ctx.fill();
+      // what it would be without the layer
+      ctx.fillStyle = ink(0.6);
+      ctx.fillRect(bx + bw * b - 0.75, mid, 1.5, 13);
+      text(`${Math.round(p * 100)}%`, OUT.x + 160, mid - 8, 12, ink(j === top ? 0.95 : 0.55), 'right', j === top ? 700 : 500);
+    }
+    say(ctx, '| without the layer', OUT.x, OUT.y + NT * OUT.rh + 6, { colour: ink(0.4), size: 11 });
+  }
+
+  // ---------- the same thing as matrices ----------
+  const MX = { win: 452, xcol: 534, bcol: 582, hcol: 640, wout: 700, logit: 880, cw: 36, ch: 34, y0: 150, oy: 108 };
+  function cell(x: number, y: number, w: number, h: number, v: number, scale: number, hi: boolean, alpha = 1, label = true) {
+    rr(x + 2, y + 2, w - 4, h - 4, 4);
+    ctx.fillStyle = ink(0.04);
+    ctx.fill();
+    ctx.fillStyle = cellColour(v, light, scale, alpha);
+    ctx.fill();
+    if (hi) {
+      ctx.strokeStyle = ink(0.85);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    if (label) text(v === 0 ? '0' : fixed(v, 1), x + w / 2, y + h / 2, 11, ink(v === 0 ? 0.25 : 0.85 * alpha), 'center', 500);
+  }
+  function drawMatrices(pass: ReturnType<typeof run>) {
+    const { Win, b, Wout } = matrices(S.t);
+    const { cw, ch, y0, oy } = MX;
+    const rowM = (i: number) => y0 + i * ch;
+    const head = (s: string, x: number, y = y0 - 16) => say(ctx, s, x, y, { colour: ink(0.6), size: 12.5, weight: 600, align: 'center' });
+    head('W_in', MX.win + cw);
+    head('x', MX.xcol + cw / 2);
+    head('−b', MX.bcol + cw / 2);
+    head('m', MX.hcol + cw / 2);
+    // W_in: one key per row
+    for (let i = 0; i < NM; i++) {
+      const hi = S.hover === i;
+      text(`k${i + 1}`, MX.win - 8, rowM(i) + ch / 2, 12.5, mc(i), 'right', 700);
+      for (let c = 0; c < 2; c++) cell(MX.win + c * cw, rowM(i), cw, ch, Win[i][c], 4, hi);
+      cell(MX.bcol, rowM(i), cw, ch, -b[i], 4, hi);
+      const f = pass.fire[i];
+      cell(MX.hcol, rowM(i), cw, ch, f, 1.2, hi, S.off.has(i) ? 0.3 : 1);
+      if (S.off.has(i)) text('off', MX.hcol + cw + 6, rowM(i) + ch / 2, 11, ink(0.45));
+    }
+    // x as a column, beside the middle rows
+    const xy = rowM(2);
+    for (let c = 0; c < 2; c++) cell(MX.xcol, xy + c * ch, cw, ch, S.x[c], 1.2, false);
+    text('·', MX.xcol - 9, xy + ch, 18, ink(0.6), 'center', 700);
+    text('−', MX.bcol - 7, xy + ch, 16, ink(0.6), 'center', 700);
+    say(ctx, 'ReLU', MX.hcol - 22, rowM(NM) + 14, { colour: ink(0.5), size: 11, align: 'center' });
+    text('→', MX.hcol - 18, xy + ch, 16, ink(0.6), 'center', 700);
+    // W_out: one value per column, scaled by how much its memory fired
+    const cw2 = 28, ch2 = 34;
+    say(ctx, 'W_out', MX.wout + (NM * cw2) / 2, oy - 62, { colour: ink(0.6), size: 12.5, weight: 600, align: 'center' });
+    for (let i = 0; i < NM; i++) {
+      const x = MX.wout + i * cw2, f = pass.fire[i];
+      text(`v${i + 1}`, x + cw2 / 2, oy - 12, 11.5, mc(i), 'center', 700);
+      const a = S.off.has(i) ? 0.25 : f > 0 ? 1 : 0.35;
+      for (let j = 0; j < NT; j++) cell(x, oy + j * ch2, cw2, ch2, Wout[j][i], 4, S.hover === i, a, false);
+      if (f > 0 && !S.off.has(i)) {
+        ctx.strokeStyle = withAlpha(mc(i), 0.9);
+        ctx.lineWidth = 2;
+        rr(x + 1, oy - 1, cw2 - 2, NT * ch2 + 2, 6);
+        ctx.stroke();
+      }
+    }
+    // each column of W_out is scaled by how much its memory fired
+    for (let i = 0; i < NM; i++) {
+      const f = pass.fire[i];
+      if (f <= 0 || S.off.has(i)) continue;
+      text(`×${fixed(f, 2)}`, MX.wout + i * cw2 + cw2 / 2, oy + NT * ch2 + 14, 11, mc(i), 'center', 700);
+    }
+    // the logits it adds
+    say(ctx, 'W_out m', MX.logit + cw / 2, oy - 12, { colour: ink(0.6), size: 12, weight: 600, align: 'center' });
+    const top = pass.probs.indexOf(Math.max(...pass.probs));
+    for (let j = 0; j < NT; j++) {
+      cell(MX.logit, oy + j * ch2, cw, ch2, S.ffn ? pass.ffn[j] : 0, 4, false);
+      text(TOKENS[j], MX.logit + cw + 6, oy + j * ch2 + ch2 / 2, 11.5, j === top ? ACC() : ink(0.7), 'left', j === top ? 700 : 500);
+    }
+    text('=', MX.logit - 10, oy + (NT * ch2) / 2, 16, ink(0.6), 'center', 700);
+    say(ctx, 'row i of W_in is key k_i · column i of W_out is value v_i', 700, H - 34, { colour: ink(0.5), size: 12.5, align: 'center' });
+  }
+
+  // ---------- text ----------
+  function panelText(pass: ReturnType<typeof run>) {
+    const top = pass.probs.indexOf(Math.max(...pass.probs));
+    const fired = pass.fire.map((f, i) => [i, f] as const).filter(([, f]) => f > 0).sort((a, b) => b[1] - a[1]);
+    setResult({
+      value: `${TOKENS[top]} ${Math.round(pass.probs[top] * 100)}%`,
+      colour: ACC(),
+      status: !S.ffn
+        ? 'feed-forward layer off'
+        : fired.length
+          ? `fired: ${fired.map(([i, f]) => `${i + 1} (${MEMORIES[i].pattern.replace('…', '')}) ${fixed(f, 2)}`).join(' · ')}`
+          : 'no memory fired',
+      note: !S.ffn
+        ? 'Without the layer the guess is only what reached it from below: almost flat.'
+        : fired.length
+          ? 'The layer added the values of the memories whose keys matched, each scaled by how strongly it fired.'
+          : 'No key matches this context, so the layer adds nothing.',
+    });
+    const terms = fired.slice(0, 3).map(([i, f], k) => [`${k ? '+' : ''}${fixed(f, 2)}\\,v_${i + 1}`, mc(i)] as [string, string]);
+    setEq({
+      rule: ['\\mathrm{FFN}(x) = W_{\\text{out}}\\,\\mathrm{ReLU}(W_{\\text{in}}x - b) =', '\\textstyle\\sum_i m_i\\,v_i,', '\\quad m_i = \\mathrm{ReLU}(k_i\\cdot x - b_i)'],
+      live: ['\\mathrm{FFN}(x) =', ...(S.ffn && terms.length ? terms : ['0']), ...(fired.length > 3 ? ['+\\dots'] : [])],
+    });
+  }
+
+  // ---------- loop ----------
+  function frame() {
+    light = isLight(canvas);
+    const pass = run(S.x, S.t, S.off, S.ffn);
+    ctx.clearRect(0, 0, W, H);
+    drawPrompt(pass);
+    drawMap(pass);
+    if (S.view === 'memory') {
+      drawMemories(pass);
+      drawOutput(pass);
+    } else drawMatrices(pass);
+    panelText(pass);
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- input ----------
+  const prompts = segmented('prompt', (id) => choose(id));
+  const views = segmented('view', (v) => { S.view = v as typeof S.view; });
+  const setThr = slider('thr', (v) => { S.t = v; }, (v) => v.toFixed(2));
+  const setFfn = check('ffnon', (on) => { S.ffn = on; });
+
+  function choose(id: string) {
+    const p = PROMPTS.find((q) => q.id === id);
+    if (!p) return;
+    S.prompt = id;
+    S.x = promptX(p);
+    prompts.select(id);
+  }
+
+  let dragging = false;
+  const local = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  };
+  const inMap = (q: { x: number; y: number }) => q.x >= MAP.x && q.x <= MAP.x + MAP.w && q.y >= MAP.y + 26 && q.y <= MAP.y + MAP.h;
+  /** The memory under the pointer: its row, or in the matrices its key row, m cell or value column. */
+  function memoryAt(q: { x: number; y: number }) {
+    if (S.view === 'memory') {
+      if (q.x >= TAB.x && q.x <= TAB.x + TAB.w && q.y >= TAB.y && q.y < rowY(NM)) return Math.floor((q.y - TAB.y) / TAB.rh);
+      return -1;
+    }
+    if (q.x >= MX.win - 30 && q.x <= MX.hcol + MX.cw && q.y >= MX.y0 && q.y < MX.y0 + NM * MX.ch) return Math.floor((q.y - MX.y0) / MX.ch);
+    if (q.x >= MX.wout && q.x < MX.wout + NM * 28 && q.y >= MX.oy - 24 && q.y < MX.oy + NT * 34) return Math.floor((q.x - MX.wout) / 28);
+    return -1;
+  }
+  function promptAt(q: { x: number; y: number }) {
+    let best = -1, bd = 12;
+    PROMPTS.forEach((p, j) => {
+      const s = toPx(promptX(p)), d = Math.hypot(s.x - q.x, s.y - q.y);
+      if (d < bd) { bd = d; best = j; }
+    });
+    return best;
+  }
+  function moveX(q: { x: number; y: number }) {
+    let x = (q.x - C.x) / R, y = (C.y - q.y) / R;
+    const r = Math.hypot(x, y);
+    if (r > 1.6) { x *= 1.6 / r; y *= 1.6 / r; }
+    S.x = [x, y];
+    S.prompt = null;
+    prompts.clear();
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    const q = local(e);
+    const m = memoryAt(q);
+    if (m >= 0) {
+      if (S.off.has(m)) S.off.delete(m);
+      else S.off.add(m);
+      return;
+    }
+    if (!inMap(q)) return;
+    const p = promptAt(q);
+    if (p >= 0) { choose(PROMPTS[p].id); return; }
+    canvas.setPointerCapture(e.pointerId);
+    dragging = true;
+    moveX(q);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const q = local(e);
+    if (dragging) { moveX(q); return; }
+    S.hover = memoryAt(q);
+    S.hoverPrompt = inMap(q) ? promptAt(q) : -1;
+    canvas.style.cursor = S.hover >= 0 || S.hoverPrompt >= 0 ? 'pointer' : inMap(q) ? 'crosshair' : '';
+  });
+  const release = () => { dragging = false; };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => { S.hover = -1; S.hoverPrompt = -1; });
+
+  function scene(o: { prompt: string; t?: number; off?: number[]; view?: 'memory' | 'matrix'; ffn?: boolean }) {
+    choose(o.prompt);
+    S.t = o.t ?? 0.75;
+    setThr(S.t);
+    S.off = new Set(o.off ?? []);
+    S.ffn = o.ffn ?? true;
+    setFfn(S.ffn);
+    S.view = o.view ?? 'memory';
+    views.select(S.view);
+  }
+  tries({
+    france: () => scene({ prompt: 'france' }),
+    blend: () => scene({ prompt: 'country' }),
+    ablate: () => scene({ prompt: 'france', off: [0] }),
+    nothing: () => scene({ prompt: 'hello' }),
+    broad: () => scene({ prompt: 'meeting', t: 0.4 }),
+    matrices: () => scene({ prompt: 'france', view: 'matrix' }),
+  });
+
+  choose('france');
+  views.select('memory');
+  requestAnimationFrame(frame);
+</script>
