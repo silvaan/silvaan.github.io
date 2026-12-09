@@ -14,8 +14,8 @@ import Predict from '../../../components/sim/Predict.astro';
 <SimLayout
   areaSlug="physics"
   title="Black Hole"
-  description="Every pixel is a photon traced back through curved space: the disk's far side rises over the top and the hole casts a shadow 2.6 times its horizon. Then put a particle in orbit."
-  shortcuts={['run', 'reset', 'fullscreen']}
+  description="Every pixel is a photon traced back through the curved space of a spinning black hole: the disk's far side rises over the top, the side turning towards you blazes, and the shadow flattens as the spin grows. Then put a particle in orbit."
+  shortcuts={['run', 'reset', 'fullscreen', 'move']}
 >
   <div class="sim" id="bh-sim">
     <div class="sim-view">
@@ -33,14 +33,14 @@ import Predict from '../../../components/sim/Predict.astro';
       </div>
       <Caption
         legend={[
-          { label: 'approaching: brighter, bluer', color: '#9cc4ff', id: 'lg-blue' },
-          { label: 'receding: dimmer, redder', color: '#ff7a3d', id: 'lg-red' },
+          { label: 'approaching: brighter, bluer', color: '#dfe8ff', id: 'lg-blue' },
+          { label: 'receding: dimmer, redder', color: '#e0782f', id: 'lg-red' },
           { label: 'orbit, by clock rate', color: '#c084fc', id: 'lg-orbit' },
           { label: 'Newton', color: '#8b909c', id: 'lg-newton' },
           { label: 'photon sphere', color: '#f59e0b', id: 'lg-ps' },
           { label: 'last stable orbit', color: '#2dd4bf', id: 'lg-isco' },
         ]}
-        hint="Drag to turn the camera · scroll to zoom"
+        hint="Drag to turn the camera · scroll or W/S to zoom · A/D, Q/E to fly round"
       />
       <Result label="Shadow radius" />
     </div>
@@ -59,11 +59,15 @@ import Predict from '../../../components/sim/Predict.astro';
       <!-- the two views' controls share one grid cell, so switching never moves the page -->
       <div class="view-ctl">
       <div id="see-ctl">
+        <Slider id="spin" label="Spin a/M" min={0} max={0.998} step={0.002} value={0.9} display="0.900" />
         <Slider id="dist" label="Camera distance r" min={6} max={60} step={0.5} value={22} display="22 rₛ" />
         <Slider id="tilt" label="Height above the disk" min={-85} max={85} step={1} value={8} display="8°" />
+        <Slider id="beam" label="Doppler and gravitational shift" min={0} max={1} step={0.01} value={1} display="100%" />
+        <Slider id="temp" label="Disk temperature" min={3000} max={12000} step={100} value={6500} display="6500 K" />
         <Checks
           items={[
             { id: 'disk', label: 'Accretion disk', checked: true },
+            { id: 'spots', label: 'Hot spots', checked: true },
             { id: 'grid', label: 'Sky grid' },
             { id: 'flat', label: 'Flat space (light goes straight)' },
             { id: 'guides', label: 'Shadow guides' },
@@ -73,8 +77,10 @@ import Predict from '../../../components/sim/Predict.astro';
           title="Numbers"
           rows={[
             { id: 'r-cam', label: 'Camera at r / r<sub>s</sub>' },
-            { id: 'r-camclock', label: 'Camera clock √(1 − r<sub>s</sub>/r)' },
-            { id: 'r-bc', label: 'Shadow radius b<sub>c</sub>' },
+            { id: 'r-camclock', label: 'Camera clock dτ/dt' },
+            { id: 'r-hor', label: 'Horizon r<sub>+</sub>' },
+            { id: 'r-isco', label: 'Disk inner edge (last stable orbit)' },
+            { id: 'r-bc', label: 'Shadow radius, mean' },
             { id: 'r-ang', label: 'Shadow across your sky' },
             { id: 'r-res', label: 'Render resolution' },
           ]}
@@ -120,6 +126,12 @@ import Predict from '../../../components/sim/Predict.astro';
       bent over and under the shadow to reach you. The side turning towards you is brighter and bluer. <Try id="lens" />
     </li>
     <li>
+      Spin the hole up. Space itself is dragged round, so the <b>shadow flattens</b> on the side
+      turning towards you, and gas can orbit closer before it falls: the disk's inner edge moves in
+      from 3 r<sub>s</sub> towards 0.6 r<sub>s</sub>, and runs hotter. Slide the shift to zero and
+      both sides glow alike: the lopsided light is all Doppler beaming. <Try id="spin" />
+    </li>
+    <li>
       Hide the disk and paint a target on the sky: its <b>gold spot</b>, straight behind the hole,
       shows as a ring all the way round it, an Einstein ring. Tick Flat space and the spot just hides
       behind a black ball of radius r<sub>s</sub>. <Try id="ring" />
@@ -147,11 +159,12 @@ import Predict from '../../../components/sim/Predict.astro';
   import { fixed } from '../../../lib/draw';
   import { equation } from '../../../lib/equation';
   import { el, segmented, slider, check, transport, result, readout, tries } from '../../../lib/panel';
+  import { blackHoleRenderer, kerr } from '../../../lib/black-hole-gl';
+  import { wasd } from '../../../lib/wasd';
 
   // Units: the Schwarzschild radius r_s = 1, c = 1, so M = 1/2.
   const M = 0.5;
-  const RIN = 3, ROUT = 14; // the disk, from the innermost stable orbit outwards
-  const BC = 1.5 * Math.sqrt(3); // critical impact parameter, the shadow's radius
+  const RIN = 3, ROUT = 11; // the disk, from the innermost stable orbit outwards
   const AMBER = '#f59e0b', TEAL = '#2dd4bf', CLOCK = '#60a5fa', GREY = '#8b909c';
 
   type V3 = [number, number, number];
@@ -169,6 +182,10 @@ import Predict from '../../../components/sim/Predict.astro';
     tilt: (8 * Math.PI) / 180,
     yaw: 0.35,
     disk: true,
+    spin: 0.9,
+    beam: 1,
+    temp: 6500,
+    spots: true,
     grid: false,
     flat: false,
     guides: false,
@@ -180,7 +197,7 @@ import Predict from '../../../components/sim/Predict.astro';
 
   const wrap = el('gr-wrap');
   const canvas = el('gr') as HTMLCanvasElement;
-  const { ctx, W, H } = setupCanvas(canvas, () => { dirty = true; });
+  const { ctx, W, H } = setupCanvas(canvas, () => moved());
   // text sized by what it shows as: ≥ 11.5px on a desktop, ≥ 10px on a phone
   const compact = () => isCompact(canvas);
   const fontPx = (size: number) => textPx(canvas, size, compact() ? 10 : 11.5, 2.8);
@@ -203,270 +220,17 @@ import Predict from '../../../components/sim/Predict.astro';
   const setRows = readout();
 
   // =====================================================================
-  //  What you see: a ray tracer in a fragment shader
+  //  What you see: a ray tracer in a fragment shader (src/lib/black-hole-gl.ts)
   // =====================================================================
   //
-  // Each pixel's ray leaves the camera (a static observer at r = D) and is
-  // followed backwards. A photon in Schwarzschild spacetime stays in one plane
-  // through the hole, where u = 1/r obeys u'' + u = (3/2) r_s u² as a function
-  // of the angle φ. Integrate that with RK4, watch for crossings of the disk
-  // plane on the way, and when the ray falls in (u ≥ 1) it is part of the
-  // shadow; when it gets far away, its direction there picks the sky.
-
-  const VS = `#version 300 es
-in vec2 p;
-void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
-
-  const FS = `#version 300 es
-precision highp float;
-uniform vec2 uRes;
-uniform vec3 uEye, uFwd, uRight, uUp, uTarget;
-uniform float uTanY, uAspect, uTime, uBoost;
-uniform int uDisk, uGrid, uFlat, uSteps;
-out vec4 o;
-
-const float RIN = ${RIN.toFixed(1)};
-const float ROUT = ${ROUT.toFixed(1)};
-const float PI = 3.14159265;
-
-float hash13(vec3 p) {
-  p = fract(p * 0.1031);
-  p += dot(p, p.zyx + 31.32);
-  return fract((p.x + p.y) * p.z);
-}
-vec3 hash33(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yxz + 33.33);
-  return fract((p.xxy + p.yxx) * p.zyx);
-}
-float vnoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float a = mix(hash13(i), hash13(i + vec3(1, 0, 0)), f.x);
-  float b = mix(hash13(i + vec3(0, 1, 0)), hash13(i + vec3(1, 1, 0)), f.x);
-  float c = mix(hash13(i + vec3(0, 0, 1)), hash13(i + vec3(1, 0, 1)), f.x);
-  float d = mix(hash13(i + vec3(0, 1, 1)), hash13(i + vec3(1, 1, 1)), f.x);
-  return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
-}
-float fbm(vec3 p) {
-  float s = 0.0, a = 0.5;
-  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.07 + vec3(1.7, 9.2, 3.1); a *= 0.5; }
-  return s;
-}
-
-// colour of a glowing gas by its temperature, relative to the disk's hottest ring
-vec3 heat(float t) {
-  vec3 c0 = vec3(0.30, 0.02, 0.00), c1 = vec3(1.00, 0.22, 0.03), c2 = vec3(1.00, 0.58, 0.22);
-  vec3 c3 = vec3(1.00, 0.86, 0.68), c4 = vec3(0.86, 0.92, 1.00), c5 = vec3(0.62, 0.76, 1.00);
-  if (t < 0.45) return mix(c0, c1, smoothstep(0.15, 0.45, t));
-  if (t < 0.80) return mix(c1, c2, (t - 0.45) / 0.35);
-  if (t < 1.10) return mix(c2, c3, (t - 0.80) / 0.30);
-  if (t < 1.45) return mix(c3, c4, (t - 1.10) / 0.35);
-  return mix(c4, c5, clamp((t - 1.45) / 0.6, 0.0, 1.0));
-}
-
-// The disk where the ray crosses it at P (radius r). b is the ray's impact
-// parameter and n the normal of its orbit plane, which give the photon's
-// angular momentum about the disk axis and so the Doppler shift.
-vec4 disk(vec3 P, float r, float b, vec3 n) {
-  float x = RIN / r;
-  // thin-disk emission: zero at the inner edge, peaks near 4 r_s, falls as r^-3
-  float F = x * x * x * (1.0 - sqrt(x)) / 0.0567;
-  float Om = sqrt(0.5 / (r * r * r));
-  // the gas orbits about +y; ut is its dt/dτ (gravity and motion in GR, motion only when flat)
-  float ut = uFlat == 1 ? inversesqrt(1.0 - 0.5 / r) : inversesqrt(1.0 - 1.5 / r);
-  float g = uBoost / (ut * (1.0 + Om * b * n.y));
-  float T = pow(F, 0.25) * g;
-  float I = F * g * g * g * g;
-
-  // swirling texture carried round at the orbital speed; two copies cross-fade
-  // so the shear never winds it up into a blur
-  float th = atan(P.z, P.x);
-  float per = 90.0;
-  float t1 = mod(uTime, per), t2 = mod(uTime + 0.5 * per, per);
-  float w1 = 1.0 - abs(2.0 * t1 / per - 1.0);
-  float a1 = th + Om * t1, a2 = th + Om * t2 + 1.3;
-  float n1 = fbm(vec3(cos(a1) * 2.2, sin(a1) * 2.2, r * 2.6));
-  float n2 = fbm(vec3(cos(a2) * 2.2 + 7.0, sin(a2) * 2.2, r * 2.6 + 3.0));
-  float tex = mix(n2, n1, w1);
-  float rings = 0.75 + 0.25 * sin(r * 5.3 + 2.0 * tex);
-  float m = (0.35 + 1.25 * tex * tex) * rings;
-
-  float edge = smoothstep(RIN, RIN + 0.18, r) * (1.0 - smoothstep(ROUT - 6.0, ROUT, r));
-  vec3 c = heat(T) * I * m * 1.6;
-  float a = clamp(0.25 + 0.9 * F, 0.0, 0.92) * edge * (0.55 + 0.6 * tex);
-  return vec4(c * edge, a);
-}
-
-vec3 sky(vec3 d, float px) {
-  vec3 c = vec3(0.004, 0.005, 0.011);
-  // a faint galactic band
-  vec3 nG = normalize(vec3(0.25, 0.9, 0.36));
-  float gb = dot(d, nG);
-  float cl = fbm(d * 3.2 + 4.0);
-  c += exp(-gb * gb * 16.0) * (0.012 + 0.05 * cl * cl) * vec3(0.55, 0.52, 0.8);
-  float dim = uGrid == 1 ? 0.35 : 1.0;
-  for (int l = 0; l < 3; l++) {
-    float sc = l == 0 ? 60.0 : (l == 1 ? 130.0 : 260.0);
-    vec3 p = d * sc;
-    vec3 cell = floor(p);
-    vec3 h = hash33(cell);
-    if (h.x > (l == 0 ? 0.86 : 0.9)) {
-      vec3 q = normalize(cell + 0.2 + 0.6 * hash33(cell + 17.0)) * sc;
-      float dd = length(p - q);
-      float rad = 0.06, pr = max(px * sc * 0.75, rad);
-      float I = (rad * rad) / (pr * pr) * exp(-dd * dd / (pr * pr)) * (0.5 + 2.5 * h.y * h.y * h.y) * (l == 0 ? 2.2 : 1.0);
-      vec3 tint = mix(vec3(1.0, 0.8, 0.62), vec3(0.72, 0.84, 1.0), h.z);
-      c += I * tint * dim;
-    }
-  }
-  return c;
-}
-
-void main() {
-  vec2 ndc = gl_FragCoord.xy / uRes * 2.0 - 1.0;
-  vec3 d = normalize(uFwd + uRight * (ndc.x * uTanY * uAspect) + uUp * (ndc.y * uTanY));
-  float D = length(uEye);
-  vec3 e1 = uEye / D;
-  float dr = dot(d, e1);
-  vec3 tv = d - dr * e1;
-  float dt = length(tv);
-  vec3 e2 = dt > 1e-6 ? tv / dt : normalize(cross(e1, vec3(0.31, 0.87, 0.4)));
-  dt = max(dt, 1e-5);
-  vec3 n = cross(e1, e2);
-  bool isFlat = uFlat == 1;
-  float k = isFlat ? 0.0 : 1.5;
-
-  // start: u = 1/D, and du/dφ from the angle the ray makes with the radial
-  // direction as the static camera measures it
-  float u = 1.0 / D;
-  float lap = isFlat ? 1.0 : sqrt(1.0 - u);
-  float w = -u * lap * dr / dt;
-  float b = D * dt / lap;
-
-  float phi = 0.0;
-  float sPrev = e1.y;
-  vec3 col = vec3(0.0);
-  float A = 0.0;
-  int fate = 0; // 0 still going, 1 escaped, 2 fell in
-  for (int i = 0; i < 600; i++) {
-    if (i >= uSteps) break;
-    float hmax = u > 0.25 ? 0.05 : 0.11;
-    float h = clamp(0.08 * u / max(abs(w), 1e-6), 1e-4, hmax);
-    // RK4 on (u, w = du/dφ), w' = -u + k u²
-    float k1u = w, k1w = -u + k * u * u;
-    float u2 = u + 0.5 * h * k1u, w2 = w + 0.5 * h * k1w;
-    float k2u = w2, k2w = -u2 + k * u2 * u2;
-    float u3 = u + 0.5 * h * k2u, w3 = w + 0.5 * h * k2w;
-    float k3u = w3, k3w = -u3 + k * u3 * u3;
-    float u4 = u + h * k3u, w4 = w + h * k3w;
-    float k4u = w4, k4w = -u4 + k * u4 * u4;
-    float un = u + h / 6.0 * (k1u + 2.0 * k2u + 2.0 * k3u + k4u);
-    float wn = w + h / 6.0 * (k1w + 2.0 * k2w + 2.0 * k3w + k4w);
-    float phin = phi + h;
-    float sN = e1.y * cos(phin) + e2.y * sin(phin);
-    if (uDisk == 1 && sPrev * sN < 0.0 && A < 0.98) {
-      float f = sPrev / (sPrev - sN);
-      float uc = mix(u, un, f);
-      if (uc > 0.0) {
-        float rc = 1.0 / uc;
-        if (rc > RIN && rc < ROUT) {
-          float pc = phi + f * h;
-          vec3 P = rc * (cos(pc) * e1 + sin(pc) * e2);
-          vec4 c = disk(P, rc, b, n);
-          col += (1.0 - A) * c.a * c.rgb;
-          A += (1.0 - A) * c.a;
-        }
-      }
-    }
-    sPrev = sN;
-    phi = phin;
-    u = un;
-    w = wn;
-    if (u >= 1.0) { fate = 2; break; }
-    if (u <= 0.0 || (u < 0.004 && w < 0.0)) { fate = 1; break; }
-  }
-  // the direction the ray leaves in: dr/dφ along the radius plus r along φ
-  vec3 pr = cos(phi) * e1 + sin(phi) * e2;
-  vec3 pt = -sin(phi) * e1 + cos(phi) * e2;
-  vec3 esc = normalize(-w * pr + max(u, 0.0) * pt);
-
-  // derivatives only in uniform control flow, so the sky is looked up for every pixel
-  float px = length(fwidth(esc));
-  vec3 skyc = sky(esc, px);
-  // the sky grid: a target painted round the point straight behind the hole
-  // (as seen from the starting camera), rings every 10°, spokes every 30°
-  float th = acos(clamp(dot(esc, uTarget), -1.0, 1.0));
-  vec3 ax = normalize(cross(uTarget, vec3(0.0, 1.0, 0.0)));
-  vec3 ay = cross(ax, uTarget);
-  float az = atan(dot(esc, ay), dot(esc, ax)), az2 = atan(-dot(esc, ay), -dot(esc, ax));
-  float fTh = fwidth(th), fAz = min(fwidth(az), fwidth(az2)) * sin(th);
-  if (uGrid == 1) {
-    float spR = PI / 18.0, spS = PI / 6.0;
-    float dR = abs(fract(th / spR + 0.5) - 0.5) * spR;
-    float dS = abs(fract(az / spS + 0.5) - 0.5) * spS * sin(th);
-    float gR = (1.0 - smoothstep(0.0, max(fTh * 1.4, 0.004), dR)) * clamp(1.0 - fTh / (spR * 0.3), 0.0, 1.0);
-    float gS = (1.0 - smoothstep(0.0, max(fAz * 1.4, 0.004), dS)) * clamp(1.0 - fAz / (spS * 0.3), 0.0, 1.0)
-      * smoothstep(0.6 * spR, spR, th) * smoothstep(0.6 * spR, spR, PI - th);
-    // far hemisphere (behind the hole) teal, near hemisphere (behind you) violet
-    vec3 gc = th < 0.5 * PI ? vec3(0.10, 0.78, 0.70) : vec3(0.62, 0.42, 1.0);
-    if (abs(th - 0.5 * PI) < 0.5 * spR) gc = vec3(0.85, 0.85, 0.9);
-    skyc += 0.5 * gc * max(gR, gS);
-    // the gold spot dead behind the hole, and a rose one dead behind you
-    float cap = 0.035;
-    skyc += vec3(1.6, 1.0, 0.25) * (1.0 - smoothstep(cap - fTh, cap + fTh, th));
-    skyc += vec3(1.5, 0.35, 0.55) * (1.0 - smoothstep(cap - fTh, cap + fTh, PI - th));
-  }
-  if (fate == 1) col += (1.0 - A) * skyc;
-
-  vec3 c = vec3(1.0) - exp(-col * 1.35);
-  c = pow(c, vec3(0.9));
-  o = vec4(c, 1.0);
-}`;
-
-  type GLView = {
-    gl: WebGL2RenderingContext;
-    canvas: HTMLCanvasElement;
-    u: Record<string, WebGLUniformLocation | null>;
-  };
-
-  function makeGL(): GLView | null {
-    const glc = el('grgl') as HTMLCanvasElement;
-    const gl = glc.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false });
-    if (!gl) return null;
-    const sh = (type: number, src: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, src);
-      gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-        console.error('black-hole: shader failed to compile', gl.getShaderInfoLog(s));
-        return null;
-      }
-      return s;
-    };
-    const vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
-    if (!vs || !fs) return null;
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.error('black-hole: shader failed to link', gl.getProgramInfoLog(prog));
-      return null;
-    }
-    gl.useProgram(prog);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'p');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    const u: GLView['u'] = {};
-    for (const n of ['uRes', 'uTarget', 'uEye', 'uFwd', 'uRight', 'uUp', 'uTanY', 'uAspect', 'uTime', 'uBoost', 'uDisk', 'uGrid', 'uFlat', 'uSteps'])
-      u[n] = gl.getUniformLocation(prog, n);
-    return { gl, canvas: glc, u };
-  }
-  const glv = makeGL();
+  // Each pixel's ray leaves the camera (a hovering observer at r = D) and is
+  // followed backwards along a null geodesic of the Kerr metric, the spacetime
+  // of a spinning hole. Where it crosses the disk the gas is shaded as a
+  // glowing blackbody, Doppler and gravitationally shifted; when it falls
+  // through the horizon it is part of the shadow; when it gets far away, its
+  // direction there picks the sky. Without spin this is Schwarzschild, where a
+  // ray stays in one plane and u = 1/r obeys u'' + u = (3/2) r_s u²: the CPU
+  // uses that to place the labels.
 
   // the point of the sky straight behind the hole from the starting camera
   const TARGET: V3 = [-Math.cos(0.1396) * Math.sin(0.35), -Math.sin(0.1396), -Math.cos(0.1396) * Math.cos(0.35)];
@@ -483,12 +247,23 @@ void main() {
     return { eye, fwd, right, up, tanY };
   }
 
-  // --- adaptive resolution ------------------------------------------------
-  // A few fixed levels, changed at most every 0.75 s from the time between
-  // back-to-back frames. Once the view holds still, one frame is drawn at full
-  // resolution.
+  const phone = Math.min(screen.width, screen.height) < 520;
+  const glc = el('grgl') as HTMLCanvasElement;
+  const glv = blackHoleRenderer(glc, {
+    facing: camera().fwd,
+    skyRes: phone ? 512 : 1024,
+    gasRes: phone ? 1024 : 2048,
+  });
+
+  // --- resolution ---------------------------------------------------------
+  // The picture is drawn at the canvas's real size on screen (fullscreen
+  // included). Rays are traced at a fraction of that, chosen from the time
+  // between back-to-back frames and changed at most every 0.75 s; the samples
+  // shift a little each frame and pile up, so a still view sharpens to every
+  // pixel over the next second or so.
   const LEVELS = [0.25, 0.35, 0.5, 0.7, 1];
-  let level = 2, avg = 0.016, lastT = 0, lastChange = 0, refined = false, lastMove = 0;
+  const MAX_PX = 3840 * 2160;
+  let level = 2, avg = 0.016, lastT = 0, lastChange = 0, settle = 0;
 
   function adapt(t: number) {
     if (lastT) {
@@ -497,8 +272,8 @@ void main() {
         avg = avg * 0.8 + Math.min(dt, 0.25) * 0.2;
         if (t - lastChange > 750) {
           let i = level;
-          if (avg > 0.024 && i > 0) i--;
-          else if (avg < 0.0175 && i < LEVELS.length - 1) i++;
+          if (avg > 0.026 && i > 0) i--;
+          else if (avg < 0.018 && i < LEVELS.length - 1) i++;
           if (i !== level) { level = i; lastChange = t; }
         }
       }
@@ -506,30 +281,68 @@ void main() {
     lastT = t;
   }
 
-  function renderGL(scaleOverride?: number) {
+  function renderGL() {
     if (!glv) return;
-    const { gl, canvas: glc, u } = glv;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const s = scaleOverride ?? LEVELS[level];
-    const w = Math.max(1, Math.round(W * dpr * s)), h = Math.max(1, Math.round(H * dpr * s));
-    if (glc.width !== w || glc.height !== h) { glc.width = w; glc.height = h; }
-    const cam = camera();
-    gl.viewport(0, 0, w, h);
-    gl.uniform2f(u.uRes, w, h);
-    gl.uniform3f(u.uEye, ...cam.eye);
-    gl.uniform3f(u.uTarget, ...TARGET);
-    gl.uniform3f(u.uFwd, ...cam.fwd);
-    gl.uniform3f(u.uRight, ...cam.right);
-    gl.uniform3f(u.uUp, ...cam.up);
-    gl.uniform1f(u.uTanY, cam.tanY);
-    gl.uniform1f(u.uAspect, W / H);
-    gl.uniform1f(u.uTime, state.anim);
-    gl.uniform1f(u.uBoost, state.flat ? 1 : 1 / Math.sqrt(1 - 1 / state.D));
-    gl.uniform1i(u.uDisk, state.disk ? 1 : 0);
-    gl.uniform1i(u.uGrid, state.grid ? 1 : 0);
-    gl.uniform1i(u.uFlat, state.flat ? 1 : 0);
-    gl.uniform1i(u.uSteps, s < 0.4 ? 260 : 420);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    let w = Math.round((glc.clientWidth || W) * dpr), h = Math.round((glc.clientHeight || H) * dpr);
+    if (w * h > MAX_PX) {
+      const k = Math.sqrt(MAX_PX / (w * h));
+      w = Math.round(w * k);
+      h = Math.round(h * k);
+    }
+    const s = LEVELS[level];
+    glv.render(Math.max(16, w), Math.max(16, h), s, camera(), {
+      spin: state.spin,
+      disk: state.disk,
+      grid: state.grid,
+      flat: state.flat,
+      time: state.anim,
+      running: state.running,
+      beam: state.beam,
+      temp: state.temp,
+      spots: state.spots,
+      target: TARGET,
+      steps: s < 0.4 ? 320 : 480,
+    });
+  }
+
+  // --- Kerr numbers ----------------------------------------------------------
+  // The tracer works in M = r_s/2; the page shows r_s.
+  const spinNow = () => (state.flat ? 0 : state.spin);
+  /** Rate of a hovering camera's clock against far time: √(1 − 2Mr/Σ), Σ = r² + a² cos²θ. */
+  function cameraClock() {
+    if (state.flat) return 1;
+    const a = spinNow(), R = 2 * state.D, z = R * Math.sin(state.tilt);
+    const k = 0.5 * (R * R - a * a), r2 = k + Math.sqrt(k * k + a * a * z * z), r = Math.sqrt(r2);
+    return Math.sqrt(Math.max(0, 1 - (2 * r) / (r2 + (a * a * z * z) / r2)));
+  }
+  /**
+   * The shadow's edge as screen offsets in CSS pixels (x right, y up) from the
+   * centre: Bardeen's curve for a far observer, its impact parameters turned
+   * into angles as a hovering camera at r = D sees them. With straight light,
+   * the horizon's own outline.
+   */
+  function shadowOutline(): [number, number][] {
+    const DM = 2 * state.D, pxPerTan = H / 2 / camera().tanY;
+    const toPx = (b: number) => pxPerTan * Math.tan(Math.asin(Math.max(-1, Math.min(1, b))));
+    if (state.flat) {
+      const r = toPx(2 / DM);
+      return Array.from({ length: 97 }, (_, i) => [r * Math.cos((i / 96) * Math.PI * 2), r * Math.sin((i / 96) * Math.PI * 2)]);
+    }
+    const k = Math.sqrt(1 - 2 / DM) / DM;
+    return kerr.shadow(spinNow(), Math.PI / 2 - state.tilt).map(([x, y]) => [toPx(x * k), toPx(y * k)]);
+  }
+  /** Mean radius of the shadow in r_s (half its width and half its height, averaged). */
+  function shadowRadius() {
+    if (state.flat) return 1;
+    const c = kerr.shadow(spinNow(), Math.PI / 2 - state.tilt);
+    const xs = c.map((p) => p[0]), ys = c.map((p) => p[1]);
+    return ((Math.max(...xs) - Math.min(...xs)) / 2 + Math.max(...ys)) / 2 / 2;
+  }
+  /** Angular radius of the shadow on the camera's sky. */
+  function shadowAngle() {
+    const DM = 2 * state.D;
+    return Math.asin(Math.min(1, (2 * shadowRadius() * Math.sqrt(state.flat ? 1 : 1 - 2 / DM)) / DM));
   }
 
   // --- the same tracer on the CPU, for placing labels ---------------------
@@ -570,17 +383,12 @@ void main() {
     return { fell: true, hit: null };
   }
 
-  /** Angular radius of the shadow seen by the static camera. */
-  function shadowAngle() {
-    const D = state.D;
-    return state.flat ? Math.asin(1 / D) : Math.asin(Math.min(1, (BC * Math.sqrt(1 - 1 / D)) / D));
-  }
 
   let labelKey = '';
   let farSide: number | null = null;
   /** Up the middle of the picture, the first point where the disk's far side shows over the top. */
   function findFarSide() {
-    const key = [state.D, state.tilt, state.yaw, state.flat, state.disk].join();
+    const key = [state.D, state.tilt, state.yaw, state.flat, state.disk, state.spin].join();
     if (key === labelKey) return;
     labelKey = key;
     farSide = null;
@@ -628,15 +436,17 @@ void main() {
     const lh = fontPx(11) * 1.3; // one line of the two-line labels
     if (state.guides) {
       const Rs = pxPerTan * Math.tan(shadowAngle());
+      const outline = shadowOutline();
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = 1.6;
       ctx.strokeStyle = state.flat ? 'rgba(255,255,255,0.75)' : AMBER;
       ctx.beginPath();
-      ctx.arc(cx, cy, Rs, 0, Math.PI * 2);
+      outline.forEach(([x, y], i) => (i ? ctx.lineTo(cx + x, cy - y) : ctx.moveTo(cx + x, cy - y)));
+      ctx.closePath();
       ctx.stroke();
       // the horizon as it would look if light went straight
+      const Rh = pxPerTan * Math.tan(Math.asin(Math.min(1, kerr.horizon(spinNow()) / (2 * state.D))));
       if (!state.flat) {
-        const Rh = pxPerTan * Math.tan(Math.asin(1 / state.D));
         ctx.strokeStyle = 'rgba(255,255,255,0.7)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -644,8 +454,14 @@ void main() {
         ctx.stroke();
       }
       ctx.setLineDash([]);
+      // the label hangs off the outline's point up and to the right
       const a = -0.72;
-      const lx = cx + Math.cos(a) * Rs, ly = cy + Math.sin(a) * Rs;
+      let best = outline[0], bestD = Infinity;
+      for (const p of outline) {
+        const d = Math.abs(Math.atan2(-p[1], p[0]) - a);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      const lx = cx + best[0], ly = cy - best[1];
       ctx.strokeStyle = 'rgba(255,255,255,0.45)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -656,18 +472,18 @@ void main() {
       if (state.flat) {
         txt(small ? 'black ball, rₛ' : 'black ball, radius 1.00 rₛ', lx + 60, ly - 30, 'rgba(255,255,255,0.92)');
       } else {
-        txt(small ? `shadow ${fixed(BC)} rₛ` : `shadow, radius ${fixed(BC)} rₛ`, lx + 60, ly - 30, AMBER, 'left', 12, '600');
+        const sr = shadowRadius();
+        txt(small ? `shadow ${fixed(sr)} rₛ` : `shadow, mean radius ${fixed(sr)} rₛ`, lx + 60, ly - 30, AMBER, 'left', 12, '600');
       }
       if (!state.flat && !small) {
         txt('the photon ring hugs its edge', lx + 60, ly - 30 + lh, 'rgba(255,255,255,0.7)', 'left', 11);
-        const Rh = pxPerTan * Math.tan(Math.asin(1 / state.D));
         const hx = cx - Rh * 0.71, hy = cy + Rh * 0.71;
         ctx.strokeStyle = 'rgba(255,255,255,0.45)';
         ctx.beginPath();
         ctx.moveTo(hx, hy);
         ctx.lineTo(cx - Rs - 40, cy + Rs * 0.95);
         ctx.stroke();
-        txt('horizon rₛ, if light went straight', cx - Rs - 44, cy + Rs * 0.95 + 4, 'rgba(255,255,255,0.85)', 'right', 11);
+        txt(spinNow() > 0.01 ? 'horizon r₊, if light went straight' : 'horizon rₛ, if light went straight', cx - Rs - 44, cy + Rs * 0.95 + 4, 'rgba(255,255,255,0.85)', 'right', 11);
       }
       findFarSide();
       if (farSide !== null) {
@@ -1218,9 +1034,10 @@ void main() {
   const deg = (a: number) => `${fixed((a * 180) / Math.PI, 1)}°`;
 
   function updateSeeText() {
-    const D = state.D, clock = Math.sqrt(1 - 1 / D);
+    const D = state.D, clock = cameraClock(), a = spinNow();
     const ang = 2 * shadowAngle();
-    const b = state.flat ? 1 : BC;
+    const b = shadowRadius();
+    const rh = kerr.horizon(a) / 2, risco = (state.flat ? 6 : kerr.isco(a)) / 2;
     if (state.flat)
       setEq({
         rule: ['\\frac{d^2u}{d\\phi^2}+u = 0', '\\quad u = 1/r', '\\quad\\text{(straight lines)}'],
@@ -1228,11 +1045,12 @@ void main() {
       });
     else
       setEq({
-        rule: ['\\frac{d^2u}{d\\phi^2}+u =', ['\\tfrac{3}{2}\\,r_s\\,u^2', AMBER], '\\quad u = 1/r'],
+        rule: ['r_+ = M + \\sqrt{M^2 - a^2}', '\\quad M = \\tfrac{r_s}{2}'],
         live: [
-          [`b_c = \\tfrac{3\\sqrt3}{2}\\,r_s = ${BC.toFixed(2)}\\,r_s`, AMBER],
-          `\\quad r_{cam} = ${fixed(D, 1)}\\,r_s`,
-          [`\\quad d\\tau/dt = \\sqrt{1-r_s/r} = ${fixed(clock, 3)}`, CLOCK],
+          `a/M = ${fixed(a, 3)}`,
+          [`\\quad r_+ = ${fixed(rh, 3)}\\,r_s`, AMBER],
+          `\\quad r_{isco} = ${fixed(risco, 2)}\\,r_s`,
+          [`\\quad d\\tau/dt = ${fixed(clock, 3)}`, CLOCK],
         ],
       });
     el('result-label').textContent = 'Shadow radius';
@@ -1242,11 +1060,15 @@ void main() {
       status: `${deg(ang)} across your sky · your clock runs at ${fixed(clock, 3)}`,
       note: state.flat
         ? 'With straight rays the hole is a black ball the size of its horizon.'
-        : 'Light passing closer than 2.6 rₛ spirals in, so the shadow is 2.6 times the horizon.',
+        : a < 0.05
+          ? 'Light passing closer than 2.6 rₛ spirals in, so the shadow is 2.6 times the horizon.'
+          : 'Spin drags light round with it: the shadow flattens on the side turning towards you and slides sideways.',
     });
     setRows({
       'r-cam': fixed(D, 1),
       'r-camclock': fixed(clock, 4),
+      'r-hor': `${fixed(rh, 3)} rₛ`,
+      'r-isco': `${fixed(risco, 3)} rₛ`,
       'r-bc': `${fixed(b, 3)} rₛ`,
       'r-ang': deg(ang),
       'r-res': glv ? `${Math.round(LEVELS[level] * 100)}%` : 'no WebGL2',
@@ -1402,8 +1224,7 @@ void main() {
 
   function moved() {
     dirty = true;
-    refined = false;
-    lastMove = performance.now();
+    settle = 45; // frames to keep drawing after a change, so the still view sharpens
   }
 
   // --- the panel --------------------------------------------------------------
@@ -1428,6 +1249,10 @@ void main() {
   const setDist = slider('dist', (v) => { state.D = v; moved(); }, (v) => `${v} rₛ`);
   const setTilt = slider('tilt', (v) => { state.tilt = (v * Math.PI) / 180; moved(); }, (v) => `${v}°`);
   const setDisk = check('disk', (on) => { state.disk = on; moved(); });
+  const setSpin = slider('spin', (v) => { state.spin = v; moved(); }, (v) => v.toFixed(3));
+  const setBeam = slider('beam', (v) => { state.beam = v; moved(); }, (v) => `${Math.round(v * 100)}%`);
+  slider('temp', (v) => { state.temp = v; moved(); }, (v) => `${v} K`);
+  check('spots', (on) => { state.spots = on; moved(); });
   const setGrid = check('grid', (on) => { state.grid = on; moved(); });
   const setFlat = check('flat', (on) => { state.flat = on; moved(); });
   const setGuides = check('guides', (on) => { state.guides = on; moved(); });
@@ -1466,9 +1291,24 @@ void main() {
     wrap.classList.toggle('orbits', v === 'orbits');
     // which legend shows is set in CSS, so the first paint already has the right one
     el('bh-sim').classList.toggle('orbit-view', v === 'orbits');
-    el('scene-hint').textContent = v === 'see' ? 'Drag to turn the camera · scroll to zoom' : 'Drag to launch the particle';
+    el('scene-hint').textContent = v === 'see' ? 'Drag to turn the camera · scroll or W/S to zoom · A/D, Q/E to fly round' : 'Drag to launch the particle';
     moved();
   }
+
+  // keys fly the camera round the hole: W/S in and out, A/D round, Q/E down and up
+  wasd((m, dt) => {
+    if (state.view !== 'see') return;
+    if (m.forward) {
+      state.D = Math.max(6, Math.min(60, state.D * Math.exp(-1.1 * dt * m.forward)));
+      setDist(Math.round(state.D * 2) / 2);
+    }
+    state.yaw += 1.1 * dt * m.right;
+    if (m.up) {
+      state.tilt = Math.max(-1.48, Math.min(1.48, state.tilt + 0.9 * dt * m.up));
+      setTilt(Math.round((state.tilt * 180) / Math.PI));
+    }
+    moved();
+  });
 
   // --- the loop -------------------------------------------------------------
   let prev = performance.now(), lastText = 0;
@@ -1476,19 +1316,15 @@ void main() {
     const dt = Math.min(0.05, (now - prev) / 1000);
     prev = now;
     if (state.view === 'see') {
-      if (state.running) { state.anim += dt * 9; dirty = true; }
-      if (dirty) {
+      if (state.running) state.anim += dt * 9;
+      if (state.running || dirty || settle > 0) {
         adapt(now);
         renderGL();
-        drawSeeOverlay();
+        if (dirty) drawSeeOverlay();
         dirty = false;
-      } else if (!refined && glv && now - lastMove > 350 && LEVELS[level] < 1) {
-        // holding still: one sharp frame
-        renderGL(1);
-        refined = true;
-        lastT = 0;
-      }
-      updateSeeText();
+        if (!state.running) settle--;
+      } else lastT = 0;
+      if (now - lastText > 120) { updateSeeText(); lastText = now; }
     } else {
       if (state.running && !dragging) {
         advance(state.speed * dt * 60 * 0.9);
@@ -1507,8 +1343,12 @@ void main() {
   window.addEventListener('themechange', () => moved());
 
   // --- show me ----------------------------------------------------------------
-  function seeScene(o: { D?: number; tilt?: number; yaw?: number; disk?: boolean; grid?: boolean; flat?: boolean; guides?: boolean }) {
+  function seeScene(o: { D?: number; tilt?: number; yaw?: number; spin?: number; beam?: number; disk?: boolean; grid?: boolean; flat?: boolean; guides?: boolean }) {
     setView('see');
+    state.spin = o.spin ?? 0.9;
+    setSpin(state.spin);
+    state.beam = o.beam ?? 1;
+    setBeam(state.beam);
     state.D = o.D ?? 22;
     setDist(state.D);
     state.tilt = ((o.tilt ?? 8) * Math.PI) / 180;
@@ -1535,7 +1375,8 @@ void main() {
   }
   tries({
     lens: () => seeScene({ D: 22, tilt: 6, guides: true }),
-    ring: () => seeScene({ D: 22, tilt: 8, disk: false, grid: true, guides: true }),
+    ring: () => seeScene({ D: 22, tilt: 8, spin: 0, disk: false, grid: true, guides: true }),
+    spin: () => seeScene({ D: 18, tilt: 4, spin: 0.998, guides: true }),
     rosette: () => orbitScene('rosette', true),
     plunge: () => orbitScene('plunge', false),
   });
