@@ -1,0 +1,401 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Seg from '../../../components/sim/Seg.astro';
+import Actions from '../../../components/sim/Actions.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+---
+
+<SimLayout
+  areaSlug="deep-learning"
+  title="Recurrent Networks"
+  description="A recurrent network reads a sentence one word at a time and carries a few numbers from word to word: its memory. An encoder reads, a decoder writes the translation, and attention lets it look back."
+  shortcuts={['fullscreen']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <canvas
+          id="rnn"
+          width="1000"
+          height="600"
+          role="img"
+          aria-label="An animated story of a recurrent network translating I am a student into eu sou estudante: one cell reads a word and its own last state, the same cell repeats through the sentence, a decoder writes the translation from the last state, and attention lets the decoder look back at every word."
+        ></canvas>
+      </div>
+      <Caption
+        legend={[
+          { label: 'encoder', color: '#5eead4' },
+          { label: 'decoder', color: '#c084fc' },
+          { label: 'a positive number', color: '#60a5fa' },
+          { label: 'a negative number', color: '#fb923c' },
+        ]}
+        hint="Pick a tab to watch that part · Replay plays it again"
+      />
+      <Result label="Hidden state" />
+    </div>
+
+    <div class="sim-panel">
+      <Seg
+        id="ch"
+        label="Show"
+        attr="c"
+        options={[
+          { value: '0', label: 'One step' },
+          { value: '1', label: 'Through time' },
+          { value: '2', label: 'The decoder' },
+          { value: '3', label: 'Attention' },
+        ]}
+      />
+      <Actions>
+        <button type="button" class="btn ghost" id="replay">Replay</button>
+      </Actions>
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      The cell takes two things, the word and its own last output, and gives back one: the new hidden state. That
+      loop is the whole idea of a recurrent network. <Try id="step" />
+    </li>
+    <li>
+      Drawn side by side the steps look like three networks, but it is one cell used three times, with the same
+      weights. That is why one network can read a sentence of any length. <Try id="unroll" />
+    </li>
+    <li>
+      The decoder gets only the encoder's last state and writes from it one word at a time, feeding each word back
+      in. In a long sentence the first words have mostly faded from that one state. <Try id="decoder" />
+    </li>
+    <li>
+      Attention keeps every encoder state and lets each decoder step choose what to read, which ended the
+      bottleneck and led to the <a href="/simulations/deep-learning/attention">transformer</a>.
+      <Try id="attention" />
+    </li>
+    <li>
+      The numbers are real: each strip is h = tanh(W x + U h + b) with 4 numbers and fixed random weights. The
+      network is not trained, so the translation and the attention weights are what a trained one would produce,
+      written in by hand.
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas } from '../../../lib/sim';
+  import { equation } from '../../../lib/equation';
+  import { stageInk, arrow } from '../../../lib/draw';
+  import { result, tries, el, segmented } from '../../../lib/panel';
+  import { say, withAlpha, isLight, lerp, beat, clamp01 } from '../../../lib/story';
+  import { strip } from '../../../lib/embedding';
+  import { ENCODER, DECODER, embed, run, mixOf, zeros } from '../../../lib/rnn';
+  import type { Vec } from '../../../lib/rnn';
+
+  const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const SRC = ['I', 'am', 'a', 'student'];
+  const DEC_IN = ['<start>', 'eu', 'sou'];
+  const DEC_OUT = ['eu', 'sou', 'estudante'];
+  /** What a trained model attends to while writing each word (by hand). */
+  const ALIGN = [[0.8, 0.1, 0.05, 0.05], [0.1, 0.78, 0.07, 0.05], [0.04, 0.06, 0.25, 0.65]];
+
+  const hs = run(ENCODER, SRC.map(embed));
+  const ds = run(DECODER, DEC_IN.map(embed), hs[SRC.length]);
+
+  const canvas = el('rnn') as HTMLCanvasElement;
+  const { ctx, W, H } = setupCanvas(canvas);
+  const { ink, inv } = stageInk(canvas);
+  const setEq = equation();
+  const setResult = result();
+  let light = isLight(canvas);
+  const ENC = () => (light ? '#0d9488' : '#5eead4');
+  const DEC = () => (light ? '#9333ea' : '#c084fc');
+  const ACC = '#7c8cff';
+
+  /** The state the result strip reports this frame. */
+  let now: { h: Vec; label: string } = { h: zeros(), label: '' };
+
+  // ---------- drawing pieces ----------
+  const GAP = 4;
+  const stripW = (cell: number) => 4 * cell + 3 * GAP;
+  /** A vector as four big cells, centred on cx and cy. */
+  function vec(v: Vec, cx: number, cy: number, cell: number, alpha = 1) {
+    if (alpha <= 0.01) return;
+    strip(ctx, v, cx - stripW(cell) / 2, cy - cell / 2, { light, ink, cell, gap: GAP, alpha, more: false, scale: 1 });
+  }
+  function chipW(word: string, size: number) {
+    ctx.font = `600 ${size}px ${SANS}`;
+    return ctx.measureText(word).width + size * 1.4;
+  }
+  /** A word in a chip, centred on cx and cy. */
+  function chip(word: string, cx: number, cy: number, size: number, o: { colour?: string; alpha?: number } = {}) {
+    const a = o.alpha ?? 1;
+    if (a <= 0.01) return;
+    const w = chipW(word, size), h = size * 1.9;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.beginPath();
+    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 10);
+    ctx.fillStyle = inv(1);
+    ctx.fill();
+    ctx.fillStyle = o.colour ? withAlpha(o.colour, 0.2) : ink(0.08);
+    ctx.fill();
+    ctx.strokeStyle = o.colour ? o.colour : ink(0.3);
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.font = `600 ${size}px ${SANS}`;
+    ctx.fillStyle = o.colour ?? ink(0.95);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(word, cx, cy + 1);
+    ctx.restore();
+  }
+  /** The recurrent cell: a filled block that lights up while it computes. */
+  function block(cx: number, cy: number, w: number, h: number, colour: string, o: { label?: string; glow?: number; alpha?: number } = {}) {
+    const g = o.glow ?? 0, a = o.alpha ?? 1;
+    ctx.save();
+    ctx.globalAlpha = a;
+    if (!light) {
+      ctx.shadowColor = withAlpha(colour, 0.25 + 0.6 * g);
+      ctx.shadowBlur = 14 + 30 * g;
+    }
+    ctx.beginPath();
+    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 16);
+    ctx.fillStyle = inv(1);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = withAlpha(colour, (light ? 0.16 : 0.2) + 0.3 * g);
+    ctx.fill();
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 2.5 + 1.5 * g;
+    ctx.stroke();
+    if (o.label) say(ctx, o.label, cx, cy, { colour, size: 22, weight: 800, align: 'center' });
+    ctx.restore();
+  }
+  function link(x1: number, y1: number, x2: number, y2: number, colour: string, a = 1, width = 2.2) {
+    if (a <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = colour;
+    ctx.fillStyle = colour;
+    ctx.lineWidth = width;
+    arrow(ctx, x1, y1, x2, y2, 10);
+    ctx.restore();
+  }
+  function text(s: string, x: number, y: number, o: { size?: number; colour?: string; align?: CanvasTextAlign; alpha?: number; weight?: number } = {}) {
+    const a = o.alpha ?? 1;
+    if (a > 0.01) say(ctx, s, x, y, { colour: o.colour ?? ink(0.6), size: o.size ?? 16, align: o.align ?? 'center', alpha: a, weight: o.weight ?? 600 });
+  }
+  const pulse = (t: number, a: number, b: number) => Math.sin(Math.PI * clamp01((t - a) / (b - a)));
+  const P = (a: { x: number; y: number }, b: { x: number; y: number }, k: number) => ({ x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k) });
+  const sub = (n: number) => String(n).replace(/\d/g, (d) => '₀₁₂₃₄₅₆₇₈₉'[+d]);
+
+  // ---------- chapter 1: one step of the cell ----------
+  function oneStep(t: number) {
+    const bx = 500, by = 360, bw = 230, bh = 130, cell = 30;
+    const second = t >= 5.6, s = second ? 5.8 : 0.5, k = second ? 1 : 0;
+    const hin = hs[k], hout = hs[k + 1], word = SRC[k];
+    const L = { x: 165, y: by }, R = { x: 835, y: by }, B = { x: bx, y: 505 };
+
+    // the loop the state takes, from the output back to the input
+    ctx.save();
+    ctx.strokeStyle = withAlpha(ENC(), 0.5);
+    ctx.setLineDash([6, 7]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(R.x, by - 40);
+    ctx.bezierCurveTo(R.x, by - 175, L.x, by - 175, L.x, by - 40);
+    ctx.stroke();
+    ctx.restore();
+    text('the new state goes round again', bx, by - 150, { colour: withAlpha(ENC(), 0.9), size: 15 });
+
+    link(L.x + 80, by, bx - bw / 2 - 6, by, ink(0.4));
+    link(bx + bw / 2 + 6, by, R.x - 80, by, ink(0.4));
+    link(bx, B.y - 22, bx, by + bh / 2 + 6, ink(0.4));
+
+    // the word, with its embedding, rises in from below
+    const wIn = beat(t, s + 0.3, s + 1.6), fade = 1 - beat(t, s + 1.3, s + 1.6);
+    chip(word, bx - 150, B.y, 22);
+    text('xₜ', bx + 105, B.y, { size: 20, colour: ink(0.55), weight: 700 });
+    const wp = P({ x: bx, y: B.y }, { x: bx, y: by + 30 }, wIn);
+    if (wIn > 0) vec(embed(word), bx, B.y, cell, 0.25);
+    vec(embed(word), wp.x, wp.y, cell, fade);
+
+    // the previous state comes in from the left (in step two, round the loop)
+    let hp: { x: number; y: number };
+    if (!second) hp = P(L, { x: bx - 40, y: by }, beat(t, s + 0.3, s + 1.6));
+    else {
+      const back = beat(t, s - 0.3, s + 0.6);
+      const top = { x: bx, y: by - 210 };
+      hp = back < 1 ? P(P(R, top, back), P(top, L, back), back) : P(L, { x: bx - 40, y: by }, beat(t, s + 0.6, s + 1.6));
+    }
+    vec(hin, hp.x, hp.y, cell, fade);
+    text(`h${sub(k)}${k ? '' : ': empty'}`, L.x, by + 40, { size: 18, colour: ENC(), alpha: 1 - beat(t, s + 0.3, s + 0.8) });
+
+    // the new state comes out to the right
+    if (t > s + 2.4) {
+      const p = P({ x: bx + 40, y: by }, R, beat(t, s + 2.4, s + 3.5));
+      vec(hout, p.x, p.y, cell, beat(t, s + 2.4, s + 2.7));
+      text(`h${sub(k + 1)}`, R.x, by + 40, { size: 18, colour: ENC(), alpha: beat(t, s + 3.2, s + 3.7) });
+    }
+    // drawn last, so the vectors slide in under it and come out from under it
+    block(bx, by, bw, bh, ENC(), { label: 'RNN', glow: pulse(t, s + 1.6, s + 2.6) });
+    now = t > s + 2.6 ? { h: hout, label: `h${k + 1}, after “${word}”` } : { h: hin, label: k ? `h1, after “${SRC[0]}”` : 'h0, before any word' };
+  }
+
+  // ---------- chapter 2: the same cell through the sentence ----------
+  function throughTime(t: number) {
+    const xs = [215, 425, 635, 845], by = 330, bw = 160, bh = 108, cell = 22;
+    text('h₀ = 0', 52, by, { size: 18, colour: ENC() });
+    link(88, by, xs[0] - bw / 2 - 6, by, withAlpha(ENC(), 0.8));
+    let shown = 0;
+    xs.forEach((x, k) => {
+      const s = 0.6 + 2.6 * k, done = t > s + 1.7;
+      block(x, by, bw, bh, ENC(), { label: done ? '' : 'RNN', glow: pulse(t, s + 0.9, s + 1.9) });
+      if (done) { vec(hs[k + 1], x, by, cell, beat(t, s + 1.7, s + 2.1)); shown = k + 1; }
+      text(`h${sub(k + 1)}`, x, by - bh / 2 - 22, { size: 18, colour: ENC(), alpha: beat(t, s + 1.9, s + 2.3) });
+      // the word and its embedding, rising into the cell
+      chip(SRC[k], x, 470, 22);
+      const rise = beat(t, s, s + 1);
+      vec(embed(SRC[k]), x, 522, cell, 1 - 0.65 * rise);
+      if (rise > 0 && rise < 1) vec(embed(SRC[k]), x, lerp(522, by + 20, rise), cell, 1 - rise * 0.5);
+      link(x, 448, x, by + bh / 2 + 6, ink(0.35));
+      // the state handed to the next step
+      const nx = k < 3 ? xs[k + 1] - bw / 2 - 6 : 985;
+      link(x + bw / 2 + 6, by, nx, by, withAlpha(ENC(), 0.85), done ? 1 : 0.35, done ? 3 : 2);
+    });
+    text('one cell, used once per word: the same W and U every time', 500, 585, { size: 15, colour: ink(0.55), alpha: beat(t, 11, 11.8) });
+    now = { h: hs[shown], label: shown ? `h${shown}, after “${SRC[shown - 1]}”` : 'h0, before any word' };
+  }
+
+  // ---------- chapter 3: the decoder writes ----------
+  function decoder(t: number) {
+    const ex = 120, ey = 360, cell = 22;
+    // the encoder, folded into one block: it has read the whole sentence
+    block(ex, ey, 170, 112, ENC(), {});
+    text('encoder', ex, ey - 32, { size: 17, colour: ENC(), weight: 700 });
+    vec(hs[4], ex, ey + 12, cell);
+    text('I am a student', ex, ey + 88, { size: 16, colour: ink(0.7) });
+    const xs = [390, 600, 810], dy = ey, bw = 160, bh = 112;
+    const cA = beat(t, 0.3, 1.3);
+    link(ex + 85 + 6, dy, xs[0] - bw / 2 - 6, dy, withAlpha(ENC(), 0.9), 1, 3);
+    text('context', (ex + 85 + xs[0] - bw / 2) / 2, dy + 24, { size: 14, colour: ENC(), alpha: 0.5 + 0.5 * cA });
+    let written = 0;
+    xs.forEach((x, k) => {
+      const s = 1.4 + 3 * k, done = t > s + 1.4;
+      block(x, dy, bw, bh, DEC(), { label: done ? '' : 'RNN', glow: pulse(t, s + 0.6, s + 1.5) });
+      if (done) { vec(ds[k + 1], x, dy, cell, beat(t, s + 1.4, s + 1.8)); written = k + 1; }
+      // in: <start>, then the word just written
+      chip(DEC_IN[k], x, 500, 19, { alpha: beat(t, s - 0.3, s + 0.2), colour: k ? DEC() : undefined });
+      link(x, 478, x, dy + bh / 2 + 6, ink(0.35), beat(t, s, s + 0.4));
+      if (k < 2) link(x + bw / 2 + 4, dy, xs[k + 1] - bw / 2 - 4, dy, withAlpha(DEC(), 0.85), done ? 1 : 0.35, done ? 3 : 2);
+      // out: the word it writes
+      const out = beat(t, s + 1.4, s + 2);
+      link(x, dy - bh / 2 - 6, x, 232, ink(0.35), out);
+      chip(DEC_OUT[k], x, lerp(225, 210, out), 24, { alpha: out, colour: DEC() });
+      // which is fed back in as the next input
+      if (k < 2 && t > s + 2) {
+        ctx.save();
+        ctx.strokeStyle = withAlpha(DEC(), 0.6 * beat(t, s + 2, s + 2.5));
+        ctx.setLineDash([5, 6]);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x + 30, 210);
+        ctx.bezierCurveTo(x + 95, 210, xs[k + 1] - 95, 500, xs[k + 1] - 34, 500);
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+    now = written ? { h: ds[written], label: `decoder state after writing “${DEC_OUT[written - 1]}”` } : { h: hs[4], label: 'the context: the encoder’s last state' };
+  }
+
+  // ---------- chapter 4: attention ----------
+  function attention(t: number) {
+    const ex = [160, 387, 613, 840], ey = 470, ew = 170, eh = 86, cell = 22;
+    const period = 3.8, k = Math.floor(t / period) % 3, u = (t % period) / period;
+    const w = ALIGN[k];
+    const xs = [270, 500, 730], dy = 270, dw = 160, dh = 86;
+    // beams from the decoder step to every encoder state, as thick as the weight
+    const x = xs[k], grow = beat(u, 0.05, 0.3);
+    SRC.forEach((_, i) => {
+      ctx.save();
+      ctx.strokeStyle = withAlpha(ACC, (0.2 + 0.75 * w[i]) * grow);
+      ctx.lineWidth = 2 + 22 * w[i];
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x, dy + dh / 2);
+      ctx.lineTo(ex[i], ey - eh / 2);
+      ctx.stroke();
+      ctx.restore();
+    });
+    SRC.forEach((word, i) => {
+      block(ex[i], ey, ew, eh, ENC(), { glow: 0.8 * w[i] * beat(u, 0.15, 0.4) });
+      vec(hs[i + 1], ex[i], ey, cell);
+      chip(word, ex[i], ey + eh / 2 + 28, 18);
+      if (i < 3) link(ex[i] + ew / 2 + 4, ey, ex[i + 1] - ew / 2 - 4, ey, withAlpha(ENC(), 0.7));
+    });
+    xs.forEach((dx, j) => {
+      const on = j === k, past = j < k;
+      block(dx, dy, dw, dh, DEC(), { glow: on ? 0.7 * beat(u, 0.5, 0.7) : 0, alpha: on || past ? 1 : 0.3 });
+      if (j < 2) link(dx + dw / 2 + 4, dy, xs[j + 1] - dw / 2 - 4, dy, withAlpha(DEC(), 0.8), on || past ? 1 : 0.3);
+      if (past || (on && u > 0.6)) chip(DEC_OUT[j], dx, dy - dh / 2 - 34, 22, { colour: DEC(), alpha: past ? 0.75 : beat(u, 0.6, 0.75) });
+    });
+    // the weights, on the beams
+    SRC.forEach((_, i) => {
+      const m = P({ x, y: dy + dh / 2 }, { x: ex[i], y: ey - eh / 2 }, 0.5);
+      text(`${Math.round(100 * w[i])}%`, m.x, m.y, { size: 19, colour: ink(0.95), weight: 800, alpha: grow });
+    });
+    // what it reads: the weighted mix of the encoder states
+    vec(mixOf(hs.slice(1), w), x, dy, cell, beat(u, 0.3, 0.5));
+    now = { h: mixOf(hs.slice(1), w), label: `what the decoder reads while writing “${DEC_OUT[k]}”` };
+  }
+
+  // ---------- the tabs ----------
+  const tabs = [
+    { title: 'One step of the cell', body: 'The cell takes a word and its own last output, the hidden state, and makes a new state: its memory of everything read so far.' },
+    { title: 'The same cell, word after word', body: 'Reading a sentence is that step once per word, with the same weights. The last state has to hold the whole sentence.' },
+    { title: 'The decoder writes', body: 'A second network starts from that last state and writes one word at a time, feeding each word back in as its next input.' },
+    { title: 'Attention: look back', body: 'One state for a whole sentence is a bottleneck. Attention keeps every encoder state and lets each step read the ones it needs.' },
+  ];
+  const scenes = [oneStep, throughTime, decoder, attention];
+  const RULES = [
+    [['h_t', '#5eead4'], '=', '\\tanh(W x_t + U', ['h_{t-1}', '#5eead4'], '+ b)'],
+    [['h_t', '#5eead4'], '=', '\\tanh(W x_t + U', ['h_{t-1}', '#5eead4'], '+ b)'],
+    [['s_t', '#c084fc'], '=', "\\tanh(W' y_{t-1} + U'", ['s_{t-1}', '#c084fc'], "+ b'),", ['s_0 = h_n', '#5eead4']],
+    ['c_t', '=', ['\\textstyle\\sum_i \\alpha_{t,i}', ACC], ['h_i', '#5eead4']],
+  ];
+
+  /** The tab's title and one or two lines on what it shows, top left. */
+  function header(i: number) {
+    say(ctx, tabs[i].title, 28, 36, { colour: ink(0.95), size: 25, weight: 700 });
+    ctx.font = `400 16px ${SANS}`;
+    const words = tabs[i].body.split(' '), lines: string[] = [];
+    let line = '';
+    for (const w of words) {
+      const next = line ? `${line} ${w}` : w;
+      if (ctx.measureText(next).width > 640 && line) { lines.push(line); line = w; }
+      else line = next;
+    }
+    lines.push(line);
+    lines.forEach((l, k) => say(ctx, l, 28, 70 + k * 22, { colour: ink(0.65), size: 16, weight: 400 }));
+  }
+
+  // each tab plays its animation once from the start, then holds the last frame
+  let tab = 0, t = 0, before = 0;
+  const seg = segmented('ch', (v) => { tab = +v; t = 0; });
+  el('replay').addEventListener('click', () => { t = 0; });
+  function frame(ms: number) {
+    const dt = before ? Math.min(0.05, (ms - before) / 1000) : 0;
+    before = ms;
+    t += dt;
+    light = isLight(canvas);
+    ctx.clearRect(0, 0, W, H);
+    scenes[tab](t);
+    header(tab);
+    const f = (n: number) => n.toFixed(2).replace('-', '−');
+    setResult({ value: `(${now.h.map(f).join(', ')})`, status: now.label, note: 'Four numbers: everything the network remembers at this moment.' });
+    setEq({ rule: RULES[tab] as never });
+    requestAnimationFrame(frame);
+  }
+  const show = (k: number) => () => { tab = k; t = 0; seg.select(String(k)); };
+  tries({ step: show(0), unroll: show(1), decoder: show(2), attention: show(3) });
+  requestAnimationFrame(frame);
+</script>

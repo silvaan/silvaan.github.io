@@ -529,6 +529,14 @@ export const AREAS: Area[] = [
         status: 'live',
       },
       {
+        slug: 'rnn',
+        title: 'Recurrent Networks',
+        description:
+          'A recurrent network reads a sentence one word at a time and carries a few numbers from word to word: its memory. Watch an encoder and a decoder translate a sentence, the memory fade, and attention look back.',
+        href: '/simulations/deep-learning/rnn',
+        status: 'live',
+      },
+      {
         slug: 'positional-encoding',
         title: 'Positional Encoding',
         description:
