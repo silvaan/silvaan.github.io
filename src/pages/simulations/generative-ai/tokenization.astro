@@ -1,0 +1,511 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Seg from '../../../components/sim/Seg.astro';
+import Slider from '../../../components/sim/Slider.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+---
+
+<SimLayout
+  areaSlug="generative-ai"
+  title="Tokenization"
+  description="A language model never sees text, only numbers from a fixed list. Cut a sentence into characters, words or subwords, find each piece in the vocabulary, and see the list of IDs the model actually receives."
+  shortcuts={['fullscreen']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <div class="tk-row">
+          <canvas
+            id="tok"
+            width="760"
+            height="480"
+            role="img"
+            aria-label="A sentence, the tokens it is cut into with the ID of each, and the list of IDs the model receives."
+          ></canvas>
+          <aside class="tk-vocab" aria-label="The vocabulary">
+            <div class="tk-head"><span>Vocabulary</span><b id="vcount"></b></div>
+            <div class="tk-list" id="vlist"></div>
+          </aside>
+        </div>
+      </div>
+      <Caption
+        legend={[
+          { label: 'the chosen token', color: '#7c8cff' },
+          { label: '[UNK]: not in the vocabulary', color: '#f9736a' },
+        ]}
+        hint="Hover a token, or a line of the vocabulary · ▁ marks a space"
+      />
+      <Result label="Tokens" />
+    </div>
+
+    <div class="sim-panel">
+      <Seg
+        id="method"
+        label="Cut into"
+        attr="m"
+        active="sub"
+        options={[
+          { value: 'word', label: 'Words' },
+          { value: 'char', label: 'Characters' },
+          { value: 'sub', label: 'Subwords' },
+        ]}
+      />
+      <Slider id="size" label="Vocabulary size" min={0} max={1000} value={700} display="1,000" hint={['small', 'large']} />
+      <div class="control">
+        <label for="sentence">Sentence</label>
+        <input type="text" id="sentence" spellcheck="false" />
+      </div>
+      <div class="control">
+        <label for="corpus">Corpus: the vocabulary is learned from it</label>
+        <textarea id="corpus" rows="5" spellcheck="false"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      <b>Words</b>: few tokens, each meaningful, but a word the corpus never used becomes [UNK] and is lost:
+      "that" is not in it, so it cannot be spelled. <Try id="words" />
+    </li>
+    <li>
+      <b>Characters</b>: the vocabulary is just the alphabet and nothing is ever unknown, but the sentence becomes
+      a long string of tokens that mean little on their own. <Try id="chars" />
+    </li>
+    <li>
+      <b>Subwords</b> sit in between: common words stay whole (▁the, ▁rat), a new word is spelled from pieces
+      (▁t, h, at), and nothing is unknown. <Try id="sub" />
+    </li>
+    <li>
+      Each learned piece is one more entry in the vocabulary. Slide the size down to the alphabet and subwords turn
+      back into characters. <Try id="small" />
+    </li>
+    <li>
+      The corpus here is a few lines, so the vocabulary stays small enough to read. Paste a longer text and it grows;
+      real tokenizers learn tens of thousands of pieces, by
+      <a href="/simulations/generative-ai/bpe-tokenizer">byte pair encoding</a>, and the IDs go on to the
+      <a href="/simulations/deep-learning/embedding-layer">embedding layer</a>.
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas } from '../../../lib/sim';
+  import { stageInk } from '../../../lib/draw';
+  import { segmented, slider, result, tries, el } from '../../../lib/panel';
+  import { say, withAlpha, isLight } from '../../../lib/story';
+  import { trainAll, encode, sizeOf, UNK } from '../../../lib/tokenize';
+  import type { Method, Tok, Trained, Entry } from '../../../lib/tokenize';
+
+  // Text, then the tokens it is cut into, then the IDs the model receives.
+  // The vocabulary sits beside the picture as a list that follows the chosen
+  // token; hovering a line of it lights up the tokens that use it.
+  const CORPUS = `the cat sat on the mat. the cat ate the rat.
+the rat ran to the mat and sat. a fat cat sat on a hat.
+the cats ran and the rats sat on the mats.
+the black cat sleeps in the sun. the small rat hides in the hat.
+a dog runs after the cat, and the cat runs up the tree.
+the dog sits on the mat and eats the bread.
+the rats eat the cheese and the cats eat the rats.
+the sun sets and the cat sleeps on the warm mat.`;
+  const DEFAULT_SENTENCE = 'the fat rat sat on that mat';
+  const MAX_CORPUS = 400_000;
+  const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
+  const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
+  const canvas = el('tok') as HTMLCanvasElement;
+  const { ctx, W, H } = setupCanvas(canvas, () => (dirty = true));
+  const { ink } = stageInk(canvas);
+  const setResult = result();
+  const corpusEl = el('corpus') as HTMLTextAreaElement;
+  const sentenceEl = el('sentence') as HTMLInputElement;
+  const listEl = el('vlist');
+  const countEl = el('vcount');
+
+  const S = { method: 'sub' as Method, V: 999, sentence: DEFAULT_SENTENCE, pick: 4, row: -1 };
+  let T: Trained = trainAll(CORPUS);
+  let toks: Tok[] = [];
+  let dirty = true;
+  let light = isLight(canvas);
+  const ACC = () => (light ? '#4f5bd5' : '#7c8cff');
+  const BAD = () => (light ? '#dc2626' : '#f9736a');
+  const fmtN = (n: number) => n.toLocaleString('en-US');
+  const shown = (p: string) => p.replace(/ /g, '␣').replace(/\n/g, '↵');
+  const vocab = (): Entry[] => (S.method === 'char' ? T.chars : S.method === 'word' ? T.words : T.bpe.vocab);
+  const size = () => sizeOf(T, S.method, S.V);
+  const pieceOf = (t: Tok) => (t.id === 0 && S.method !== 'char' ? t.text : shown(t.text));
+
+  // ---------- the size slider, on a log scale ----------
+  const MIN_V = 4;
+  const maxV = () => Math.max(2 * MIN_V, T.words.length, T.bpe.vocab.length);
+  const vOf = (t: number) => Math.round(MIN_V * Math.exp((t / 1000) * Math.log(maxV() / MIN_V)));
+  const tOf = (V: number) => Math.round((1000 * Math.log(Math.min(V, maxV()) / MIN_V)) / Math.log(maxV() / MIN_V));
+  const setSize = slider('size', (t) => { S.V = vOf(t); refresh(); }, () => fmtN(size()));
+  const sizeInput = el('size') as HTMLInputElement;
+
+  function refresh() {
+    toks = encode(T, S.method, S.V, S.sentence);
+    S.pick = Math.min(S.pick, Math.max(0, toks.length - 1));
+    setSize(tOf(S.V));
+    sizeInput.disabled = S.method === 'char';
+    buildList();
+    markList(true);
+    panelText();
+    dirty = true;
+  }
+
+  // ---------- the vocabulary list ----------
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let listKey = '';
+  let rows: HTMLElement[] = [];
+  function buildList() {
+    const V = size(), voc = vocab();
+    const key = `${S.method}|${V}|${T.corpus.length}|${T.corpus.slice(0, 64)}`;
+    if (key === listKey) return;
+    listKey = key;
+    countEl.textContent = fmtN(V);
+    let html = '';
+    for (let id = 0; id < V; id++) {
+      const p = id === 0 ? UNK : esc(shown(voc[id].piece));
+      html += `<div class="tk-r${id === 0 ? ' unk' : ''}" data-id="${id}"><span class="i">${id}</span><span class="p">${p}</span><span class="c">${id ? fmtN(voc[id].count) : ''}</span></div>`;
+    }
+    listEl.innerHTML = html;
+    rows = Array.from(listEl.children) as HTMLElement[];
+  }
+  let lastPicked = -1;
+  /** Mark the entries the sentence uses, and keep the chosen one in view. */
+  function markList(scroll: boolean) {
+    const used = new Set(toks.map((t) => t.id));
+    const on = toks[S.pick]?.id ?? -1;
+    rows.forEach((r, id) => {
+      r.classList.toggle('used', used.has(id));
+      r.classList.toggle('on', id === on);
+    });
+    if (scroll && on >= 0 && rows[on] && on !== lastPicked) {
+      const r = rows[on];
+      listEl.scrollTo({ top: r.offsetTop - listEl.clientHeight / 2 + r.offsetHeight / 2, behavior: 'smooth' });
+    }
+    lastPicked = on;
+  }
+  listEl.addEventListener('pointerover', (e) => {
+    const r = (e.target as HTMLElement).closest<HTMLElement>('.tk-r');
+    const id = r ? +r.dataset.id! : -1;
+    if (id !== S.row) { S.row = id; dirty = true; }
+  });
+  listEl.addEventListener('pointerleave', () => { S.row = -1; dirty = true; });
+
+  // ---------- drawing ----------
+  function mono(px: number, weight = 500) { ctx.font = `${weight} ${px}px ${MONO}`; }
+  function text(s: string, x: number, y: number, px: number, colour: string, align: CanvasTextAlign = 'center', weight = 500) {
+    mono(px, weight);
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = colour;
+    ctx.fillText(s, x, y);
+  }
+  const width = (s: string, px: number) => { mono(px); return ctx.measureText(s).width; };
+  function box(x: number, y: number, w: number, h: number, fill: string, stroke?: string) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 6);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  }
+  /** A token is lit when it is the chosen one, or uses the hovered line of the vocabulary. */
+  const lit = (i: number) => (S.row >= 0 ? toks[i].id === S.row : i === S.pick);
+
+  /** Lines of items no wider than maxW, each centred. */
+  function flow<T>(items: T[], widthOf: (it: T, i: number) => number, gapOf: (i: number) => number, maxW: number) {
+    const lines: { i: number; w: number; gap: number }[][] = [[]];
+    let lw = 0;
+    items.forEach((it, i) => {
+      const w = widthOf(it, i), gap = gapOf(i);
+      const line = lines[lines.length - 1];
+      if (line.length && lw + gap + w > maxW) { lines.push([{ i, w, gap: 0 }]); lw = w; }
+      else { line.push({ i, w, gap: line.length ? gap : 0 }); lw += (line.length > 1 ? gap : 0) + w; }
+    });
+    return lines;
+  }
+  function label(s: string, y: number) {
+    say(ctx, s, 28, y, { colour: ink(0.55), size: 16, weight: 600 });
+  }
+  function arrowDown(y: number) {
+    ctx.strokeStyle = ink(0.2);
+    ctx.fillStyle = ink(0.2);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(W / 2, y - 9);
+    ctx.lineTo(W / 2, y + 5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(W / 2 - 5, y + 2);
+    ctx.lineTo(W / 2 + 5, y + 2);
+    ctx.lineTo(W / 2, y + 9);
+    ctx.fill();
+  }
+
+  type Box = { x: number; y: number; w: number; h: number };
+  let chips: Box[] = [];
+
+  function drawText() {
+    label('text', 28);
+    ctx.font = `400 23px ${SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = ink(0.85);
+    let s = S.sentence;
+    while (s.length > 1 && ctx.measureText(s + '…').width > W - 80) s = s.slice(0, -1);
+    ctx.fillText(s === S.sentence ? s : s + '…', W / 2, 66);
+  }
+
+  function drawTokens() {
+    label('tokens', 112);
+    const px = 22, ch = 38, lineH = 70, top = 132, bottom = 330;
+    const lines = flow(
+      toks,
+      (t) => Math.max(width(pieceOf(t), px) + 18, width(t.id === 0 ? UNK : String(t.id), 16) + 8, 26),
+      (i) => (i > 0 && toks[i - 1].unit !== toks[i].unit && S.method !== 'char' ? 12 : 4),
+      W - 60
+    );
+    const rowsN = Math.min(lines.length, Math.floor((bottom - top) / lineH));
+    const y0 = top + (bottom - top - rowsN * lineH) / 2;
+    chips = [];
+    for (let r = 0; r < rowsN; r++) {
+      const line = lines[r];
+      let x = (W - line.reduce((a, c) => a + c.gap + c.w, 0)) / 2;
+      const y = y0 + r * lineH;
+      for (const { i, w, gap } of line) {
+        x += gap;
+        const t = toks[i], on = lit(i), unk = t.id === 0, c = unk ? BAD() : ACC();
+        box(x, y, w, ch, on ? withAlpha(c, 0.28) : unk ? withAlpha(c, 0.12) : ink(0.06), on ? c : unk ? withAlpha(c, 0.5) : undefined);
+        text(pieceOf(t), x + w / 2, y + ch / 2 + 1, px, unk ? BAD() : ink(on ? 1 : 0.85));
+        text(unk ? UNK : String(t.id), x + w / 2, y + ch + 15, unk ? 13 : 16, unk ? BAD() : on ? c : ink(0.6), 'center', on ? 700 : 600);
+        chips[i] = { x, y, w, h: ch + 24 };
+        x += w;
+      }
+    }
+    if (rowsN < lines.length) {
+      const shownN = lines.slice(0, rowsN).flat().length;
+      say(ctx, `+ ${toks.length - shownN} more`, W / 2, bottom + 2, { colour: ink(0.4), size: 12, align: 'center' });
+    }
+  }
+
+  /** What the model receives: the IDs, and nothing else. */
+  function drawIds() {
+    arrowDown(350);
+    label('what the model receives', 378);
+    const px = 21, top = 398, lineH = 30, maxRows = 2;
+    const parts = toks.map((t, i) => String(t.id) + (i < toks.length - 1 ? ',' : ''));
+    const lines = flow(parts, (p) => width(p, px), () => 8, W - 100);
+    const rowsN = Math.min(lines.length, maxRows);
+    const y0 = top + ((maxRows - rowsN) * lineH) / 2;
+    for (let r = 0; r < rowsN; r++) {
+      const line = lines[r];
+      const total = line.reduce((a, c) => a + c.gap + c.w, 0);
+      let x = (W - total) / 2;
+      const y = y0 + r * lineH + lineH / 2;
+      if (r === 0) text('[', x - 12, y, px + 2, ink(0.4), 'center');
+      for (const { i, w, gap } of line) {
+        x += gap;
+        const on = lit(i), unk = toks[i].id === 0;
+        if (on) {
+          ctx.fillStyle = withAlpha(unk ? BAD() : ACC(), 0.22);
+          ctx.beginPath();
+          ctx.roundRect(x - 4, y - 10, w + 2, 20, 4);
+          ctx.fill();
+        }
+        text(parts[i], x, y, px, unk ? BAD() : on ? ACC() : ink(0.75), 'left', on ? 700 : 500);
+        x += w;
+      }
+      if (r === rowsN - 1) text(rowsN < lines.length ? '… ]' : ']', x + 10, y, px + 2, ink(0.4), 'center');
+    }
+  }
+
+  function panelText() {
+    const n = toks.length, unk = toks.filter((t) => t.id === 0).length;
+    setResult({
+      value: String(n),
+      status: unk ? `${unk} unknown` : 'nothing unknown',
+      colour: unk ? BAD() : undefined,
+      note: n ? `${([...S.sentence].length / n).toFixed(1)} characters per token, from a vocabulary of ${fmtN(size())}.` : 'Type a sentence.',
+    });
+  }
+
+  function frame() {
+    const l = isLight(canvas);
+    if (l !== light) { light = l; dirty = true; }
+    if (dirty) {
+      dirty = false;
+      ctx.clearRect(0, 0, W, H);
+      drawText();
+      drawTokens();
+      drawIds();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- input ----------
+  function pickAt(e: PointerEvent) {
+    const r = canvas.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.height) * H;
+    const i = chips.findIndex((b) => b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    canvas.style.cursor = i >= 0 ? 'pointer' : '';
+    if (i >= 0 && i !== S.pick) { S.pick = i; markList(true); dirty = true; }
+  }
+  canvas.addEventListener('pointermove', pickAt);
+  canvas.addEventListener('pointerdown', pickAt);
+
+  const method = segmented('method', (v) => { S.method = v as Method; refresh(); });
+  sentenceEl.value = S.sentence;
+  sentenceEl.addEventListener('input', () => { S.sentence = sentenceEl.value; refresh(); });
+  corpusEl.value = CORPUS;
+  let debounce = 0;
+  corpusEl.addEventListener('input', () => {
+    clearTimeout(debounce);
+    debounce = window.setTimeout(() => {
+      const c = corpusEl.value;
+      T = trainAll(c.length > MAX_CORPUS ? c.slice(0, MAX_CORPUS) : c || ' ');
+      refresh();
+    }, 350);
+  });
+
+  function show(m: Method, V: number, sentence = DEFAULT_SENTENCE, pick = 1) {
+    if (corpusEl.value !== CORPUS) { corpusEl.value = CORPUS; T = trainAll(CORPUS); }
+    S.method = m;
+    method.select(m);
+    S.V = V;
+    S.sentence = sentence;
+    sentenceEl.value = sentence;
+    S.pick = pick;
+    refresh();
+  }
+  tries({
+    chars: () => show('char', S.V, DEFAULT_SENTENCE, 2),
+    words: () => show('word', 999, DEFAULT_SENTENCE, 5),
+    sub: () => show('sub', 999, DEFAULT_SENTENCE, 7),
+    small: () => show('sub', T.bpe.base, DEFAULT_SENTENCE, 1),
+  });
+
+  refresh();
+  requestAnimationFrame(frame);
+</script>
+
+<style>
+  .sim-panel textarea,
+  .sim-panel input[type='text'] {
+    width: 100%;
+    margin-top: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .sim-panel textarea:focus,
+  .sim-panel input[type='text']:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .tk-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 210px;
+    gap: 14px;
+  }
+  /* the list fills the height the canvas sets, and scrolls inside it */
+  .tk-vocab {
+    position: relative;
+    min-height: 260px;
+    border-left: 1px solid var(--border);
+    padding-left: 12px;
+  }
+  .tk-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    padding: 2px 6px 8px;
+  }
+  .tk-head b {
+    font-family: var(--font-mono);
+    font-weight: 500;
+  }
+  .tk-list {
+    position: absolute;
+    inset: 30px 0 0 12px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    line-height: 1.55;
+    scrollbar-width: thin;
+  }
+  .tk-list :global(.tk-r) {
+    display: grid;
+    grid-template-columns: 3.4em 1fr auto;
+    gap: 6px;
+    align-items: baseline;
+    padding: 1px 6px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    cursor: default;
+  }
+  .tk-list :global(.tk-r:hover) {
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+  }
+  .tk-list :global(.i) {
+    color: var(--text-muted);
+    opacity: 0.7;
+    font-size: 0.72rem;
+    text-align: right;
+  }
+  .tk-list :global(.p) {
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tk-list :global(.c) {
+    color: var(--text-muted);
+    opacity: 0.6;
+    font-size: 0.68rem;
+  }
+  .tk-list :global(.unk .p) {
+    color: #f9736a;
+  }
+  .tk-list :global(.used) {
+    background: color-mix(in srgb, #7c8cff 12%, transparent);
+  }
+  .tk-list :global(.on) {
+    background: color-mix(in srgb, #7c8cff 28%, transparent);
+    border-color: #7c8cff;
+  }
+  .tk-list :global(.unk.on) {
+    background: color-mix(in srgb, #f9736a 22%, transparent);
+    border-color: #f9736a;
+  }
+  @media (max-width: 640px) {
+    .tk-row {
+      grid-template-columns: 1fr;
+    }
+    .tk-vocab {
+      height: 240px;
+      border-left: none;
+      border-top: 1px solid var(--border);
+      padding: 10px 0 0;
+    }
+    .tk-list {
+      inset: 40px 0 0 0;
+    }
+  }
+</style>

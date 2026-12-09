@@ -649,6 +649,14 @@ export const AREAS: Area[] = [
         status: 'live',
       },
       {
+        slug: 'tokenization',
+        title: 'Tokenization',
+        description:
+          'A language model never sees text, only numbers from a fixed list. Cut a sentence into characters, words or subwords, find each piece in the vocabulary, and see the one-hot vector it becomes.',
+        href: '/simulations/generative-ai/tokenization',
+        status: 'live',
+      },
+      {
         slug: 'bpe-tokenizer',
         title: 'Byte Pair Encoding',
         description:
