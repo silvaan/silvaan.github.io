@@ -7,13 +7,14 @@ import Result from '../../../components/sim/Result.astro';
 import Caption from '../../../components/sim/Caption.astro';
 import Checks from '../../../components/sim/Checks.astro';
 import Try from '../../../components/sim/Try.astro';
+import Predict from '../../../components/sim/Predict.astro';
 ---
 
 <SimLayout
   areaSlug="deep-learning"
   title="Positional Encoding"
-  description="Attention reads a bag of words, so each word is stamped with its place: a clock with many hands, each turning at its own speed. Stepping k places ahead turns every hand by the same angle."
-  shortcuts={['run', 'fullscreen']}
+  description="Attention gets the words of a sentence with no order. So each word gets a second list of numbers added, one that says where it stands, read off clocks that turn at different speeds. Neighbours read alike, and a step of 3 places turns every hand by the same angle, wherever you start."
+  shortcuts={['run', 'reset', 'fullscreen']}
 >
   <div class="sim">
     <div class="sim-view">
@@ -21,28 +22,46 @@ import Try from '../../../components/sim/Try.astro';
         <canvas
           id="pe"
           width="1000"
-          height="730"
+          height="700"
           role="img"
-          aria-label="A word plus its position code giving the vector attention sees, each as a strip of coloured cells. Below, eight clocks, one per pair of dimensions, each with its two numbers, each hand turning at its own speed as the position p advances. Beside each clock its sine wave runs across 128 positions, and above them a teal glow shows how much every position looks like p, with a second, pink position k steps ahead."
+          aria-label="A short tour. First, the bottom of a transformer: each word of “dog bites man” becomes a list of numbers, a list for its place is added, and the sums go up into attention and feed-forward. Then one clock whose hand turns a fixed angle per place, three clocks at different speeds, a curve of how alike every place is to one place, and the same step of 3 places turning every hand by the same angle. Last, all eight clocks with their waves, and two 3D views: a donut made of two clocks and a sentence whose words sit on their own donuts."
         ></canvas>
       </div>
-      <Caption
-        legend={[
-          { label: 'position p', color: '#e8e9ec', id: 'lg-0' },
-          { label: 'position p + k', color: '#f472b6', id: 'lg-1' },
-          { label: 'how much it looks like p', color: '#5eead4', id: 'lg-2' },
-          { label: 'a positive number', color: '#60a5fa' },
-          { label: 'a negative number', color: '#fb923c' },
-        ]}
-        hint="Drag on the stage to move p, or grab the pink line to change k"
-      />
-      <Result label="How alike p and p + k are" />
+      <Caption hint="Any control takes over the tour · in “Try it”, drag on the clocks to move the place, or drag a 3D view to turn it" />
+      <Result label="Place" />
     </div>
 
     <div class="sim-panel">
       <Seg
+        id="ch"
+        label="Chapter"
+        attr="c"
+        options={[
+          { value: '0', label: '1 · Where it sits' },
+          { value: '1', label: '2 · One clock' },
+          { value: '2', label: '3 · Several clocks' },
+          { value: '3', label: '4 · Neighbours' },
+          { value: '4', label: '5 · Same step' },
+          { value: '5', label: '6 · Try it' },
+        ]}
+      />
+      <Transport>
+        <button type="button" class="btn ghost" id="next">Next chapter →</button>
+      </Transport>
+      <Slider id="pos" label="Place in the sentence" min={0} max={127} value={0} />
+      <Slider id="off" label="Steps ahead" min={0} max={40} value={3} hint={['same place', 'far ahead']} />
+      <Slider
+        id="base"
+        label="How much slower each next clock is"
+        min={10}
+        max={40}
+        value={20}
+        display="1.78×"
+        hint={['all about as fast', 'most nearly still']}
+      />
+      <Seg
         id="view"
-        label="View"
+        label="Show the clocks as"
         attr="v"
         options={[
           { value: 'clocks', label: 'Clocks' },
@@ -50,10 +69,6 @@ import Try from '../../../components/sim/Try.astro';
           { value: 'words', label: 'Sentence (3D)' },
         ]}
       />
-      <Transport running reset={false} />
-      <Slider id="pos" label="Position p" min={0} max={127} value={0} />
-      <Slider id="off" label="Offset k" min={0} max={40} value={3} hint={['same place', 'far ahead']} />
-      <Slider id="base" label="Base B" min={10} max={40} value={20} display="100" hint={['every clock fast', 'most clocks frozen']} />
       <!-- the donut's and the sentence's own controls share one slot, so a
            change of view never changes the panel's height -->
       <div class="swap">
@@ -79,7 +94,7 @@ import Try from '../../../components/sim/Try.astro';
               { value: 'b', label: 'the man bites the dog' },
             ]}
           />
-          <Checks items={[{ id: 'peon', label: 'Add the position code', checked: true }]} />
+          <Checks items={[{ id: 'peon', label: 'Add the list for each place', checked: true }]} />
         </div>
       </div>
     </div>
@@ -87,113 +102,807 @@ import Try from '../../../components/sim/Try.astro';
 
   <Fragment slot="observe">
     <li>
-      Each clock alone repeats. The fastest comes round every 6.3 steps, so it
-      can hardly tell p from p + 19, but the slower hands can: read together,
-      they give every position its own time, like the hands of a watch.
-      <Try id="echo" />
+      Attention gets each word as a list of numbers, and nothing in that list says where the word stood. Swap “dog”
+      and “man”, and the same three lists go up. So the list for each place is added to the word first.
+      <Try id="where" label="Play it" />
     </li>
     <li>
-      Neighbours look alike: the teal glow is a bump around p. Stepping k ahead
-      turns every hand by the same angle k·ω<sub>i</sub>, so the pink arcs and
-      the similarity never change while p runs: a distance means the same
-      thing everywhere in the sentence.
-      <Try id="glow" label="Glow" /> <Try id="shift" label="Step k" />
+      One clock alone repeats. This one turns 32° for each place and is back round after 11.2 places, so place 1 and
+      place 12 point almost the same way. <Try id="one" />
     </li>
     <li>
-      The base sets how slow the slowest clock is. A small base keeps every
-      hand fast and far positions start to echo p. Real models use
-      B = 10 000 with hundreds of clocks. <Try id="base" />
+      <Predict
+        q="Place 1 and place 12 point almost the same way on the fast clock. Add two slower clocks: do the two places still look the same?"
+        options={['Yes, still the same', 'No, now they differ']}
+        answer={1}
+        run="many"
+      >
+        The fast hands are 6° apart, but the slower ones are 112° and 35° apart. Read together, like the hands of a
+        watch, the clocks give every place a set of hands no other place has. <Try id="many" />
+      </Predict>
     </li>
     <li>
-      On the <b>Donut</b>, two clocks make a coil: the slow hand carries p
-      around the ring, the fast one around the tube, and stepping k ahead is
-      the same twist everywhere. Two fast clocks wrap far positions together.
-      <Try id="donut" /> <Try id="twist" label="Twist" /> <Try id="pairs" label="Two fast" />
+      Neighbours look alike. Place 20 and place 21 have almost the same hands, so the curve is high next to place 20.
+      Far away the hands no longer match, and the curve stays low. <Try id="near" />
     </li>
     <li>
-      In the <b>Sentence</b>, a token is its word plus PE(its position), a spot
-      on its word's donut. Switch the code off and the two "the"s become one
-      point: both sentences give attention the same five vectors.
-      <Try id="words" /> <Try id="nope" label="No code" /> <Try id="swap" label="Swap" />
+      Step 3 places ahead from anywhere and each hand turns by the same angle, so the two places are always equally
+      alike. That is why the model can learn “the word 3 back” once and use it at every place. <Try id="step" />
+    </li>
+    <li>
+      This is the <b>positional encoding</b> of the first transformer (Vaswani and colleagues, 2017). The list for
+      place p holds, for every clock i, the <b>sine</b> and <b>cosine</b> of the angle pω<sub>i</sub>: how far the
+      hand's tip is up and how far across. The <b>frequencies</b> ω<sub>i</sub> = B<sup>−2i/d</sup> shrink by the same
+      factor from one clock to the next (the paper used B = 10 000 and hundreds of clocks). Stepping k ahead turns
+      every pair by kω<sub>i</sub>, so the <b>dot product</b> of places p and p + k is Σ<sub>i</sub> cos kω<sub>i</sub>,
+      the same for every p. Many newer models learn their place lists instead, or turn the numbers inside attention by
+      these same angles (RoPE), so that only the distance between two words counts.
+      <Try id="donut" label="Donut (3D)" /> <Try id="words" label="Sentence (3D)" />
     </li>
   </Fragment>
 </SimLayout>
 
 <script>
-  import { setupCanvas, isCompact } from '../../../lib/sim';
+  import { setupCanvas, isCompact, textPx } from '../../../lib/sim';
   import { equation } from '../../../lib/equation';
   import { stageInk, fixed } from '../../../lib/draw';
-  import { slider, segmented, check, transport, result, tries } from '../../../lib/panel';
-  import { say, withAlpha, mix, isLight, glows } from '../../../lib/story';
+  import { slider, segmented, check, result, tries, el } from '../../../lib/panel';
+  import { story, headline, withAlpha, mix, isLight, glows, ease, beat, lerp } from '../../../lib/story';
   import { strip, token } from '../../../lib/embedding';
 
-  // Position p is written as d/2 = 8 clock hands, hand i at angle p·ω_i with
-  // ω_i = B^(−2i/d). The vector is (sin, cos) of every angle, so the dot
-  // product of positions p and p + k is Σ cos(k·ω_i): p drops out.
+  // Positional encoding told as a short tour: where the list for a place is
+  // added, one clock, several clocks, neighbours that look alike, and the same
+  // step turning every hand by the same angle; then the reader's turn.
+  //
+  // Place p is written as d/2 = 8 clock hands, hand i at angle p·ω_i with
+  // ω_i = B^(−2i/d). The list is (sin, cos) of every angle, so the dot
+  // product of places p and p + k is Σ cos(k·ω_i): p drops out.
+  const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
   const FAST = '#f59e0b', SLOW = '#818cf8', PINK = '#f472b6', SIM = '#5eead4';
-  const N = 128, D = 16, PAIRS = D / 2, KMAX = 40, SPEED = 4.5;
+  const N = 128, D = 16, PAIRS = D / 2, KMAX = 40, SPEED = 4.5, TAU = Math.PI * 2;
+  const LAST = 5;
+  /** The clock of chapter 2, and the three of chapters 3 to 5: fast, slower, slow. */
+  const ONE = 1, TRIO = [1, 3, 5];
 
-  const canvas = document.getElementById('pe') as HTMLCanvasElement;
+  const canvas = el('pe') as HTMLCanvasElement;
   const { ctx, W, H } = setupCanvas(canvas);
-  const { ink, inv } = stageInk(canvas);
+  const { ink, inv, bg } = stageInk(canvas);
   const glow = glows();
-  /** A phone keeps the essential labels only. */
-  let compact = false;
-  /** On a phone this 1000-wide stage shows at a third of its size: the few
-   *  labels kept there are drawn large enough to read. */
-  const cz = (n: number) => (compact ? Math.max(n, 15) : n);
-  /** The explanation for the 3D views, shown as the result note under the stage. */
-  let viewNote = '';
   const setEq = equation();
   const setResult = result();
   let light = isLight(canvas);
-  /** Teal, deeper on a white stage. */
+  /** A phone shows the stage at a third of its size, so it gets its own, sparser picture. */
+  let compact = false;
+  /** On a phone the few labels kept are drawn large enough to read. */
+  const cz = (n: number) => (compact ? Math.max(n, 15) : n);
   const simC = () => (light ? '#0d9488' : SIM);
+  const pink = () => (light ? '#db2777' : PINK);
+  const ACC = () => (light ? '#b45309' : '#fbbf24');
 
-  const S = { p: 0, k: 3, base: 100, dir: 1, view: 'clocks' as 'clocks' | 'donut' | 'words', pair: 'mixed', sent: 'a', peOn: true };
+  const S = {
+    p: 0, k: 3, base: 100, dir: 1,
+    view: 'clocks' as 'clocks' | 'donut' | 'words', pair: 'mixed', sent: 'a', peOn: true,
+    /** The reader's controls are in charge, not the tour's. */
+    mine: false,
+  };
   const omega = (i: number) => Math.pow(S.base, (-2 * i) / D);
-  const period = (i: number) => (2 * Math.PI) / omega(i);
-  /** PE_p · PE_(p+k), scaled so a position matches itself with 1. */
+  const period = (i: number) => TAU / omega(i);
+  /** PE_p · PE_(p+k), scaled so a place matches itself with 1. */
   const sim = (k: number) => {
     let s = 0;
     for (let i = 0; i < PAIRS; i++) s += Math.cos(k * omega(i));
     return s / PAIRS;
   };
   const rowColour = (i: number) => mix(FAST, SLOW, i / (PAIRS - 1));
+  /** The clock's colour, deeper on a white stage so its labels read. */
+  const rowText = (i: number) => (light ? mix(rowColour(i), '#1c1e24', 0.35) : rowColour(i));
+  const deg = (rad: number) => (rad * 180) / Math.PI;
+  /** How far apart two hands point, 0° to 180°. */
+  const apart = (a: number, b: number) => {
+    const d = ((deg(a - b) % 360) + 360) % 360;
+    return Math.min(d, 360 - d);
+  };
+  const fmtPeriod = (v: number) =>
+    v < 100 ? v.toFixed(1) : v < 1e4 ? String(Math.round(v)) : v < 1e6 ? `${Math.round(v / 1000)}k` : v.toExponential(0);
 
-  // ---------- layout ----------
+  // ---------- text ----------
+  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number; halo?: string };
+  /** A logical size that never shows under the readable floor. */
+  const fpx = (size: number) => textPx(canvas, size, compact ? 9.5 : 11, compact ? 3 : 2);
+  const fontOf = (o: TextOpt) => `${o.weight ?? 500} ${fpx(o.size ?? 14)}px ${o.mono ? MONO : SANS}`;
+  function widthOf(s: string, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  /** Draws a label and returns its width. */
+  function put(s: string, x: number, y: number, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    ctx.textAlign = o.align ?? 'left';
+    ctx.textBaseline = 'middle';
+    ctx.globalAlpha *= o.alpha ?? 1;
+    if (o.halo) {
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = o.halo;
+      ctx.strokeText(s, x, y);
+    }
+    ctx.fillStyle = o.colour ?? ink(0.85);
+    ctx.fillText(s, x, y);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  /** A sentence broken into lines no wider than maxW, centred on x. */
+  function para(s: string, x: number, y: number, maxW: number, o: TextOpt = {}) {
+    const lines: string[] = [];
+    let line = '';
+    for (const w of s.split(' ')) {
+      const next = line ? line + ' ' + w : w;
+      if (widthOf(next, o) > maxW && line) {
+        lines.push(line);
+        line = w;
+      } else line = next;
+    }
+    lines.push(line);
+    const lh = fpx(o.size ?? 14) * 1.35;
+    lines.forEach((l, k) => put(l, x, y + k * lh, { align: 'center', ...o }));
+  }
+  /** Coloured pieces of one line, centred on x. */
+  function pieces(parts: [string, string][], x: number, y: number, o: TextOpt) {
+    const ws = parts.map(([s]) => widthOf(s, o));
+    let px = x - ws.reduce((a, b) => a + b, 0) / 2;
+    parts.forEach(([s, col], k) => {
+      put(s, px, y, { ...o, colour: col });
+      px += ws[k];
+    });
+  }
+  function rr(x: number, y: number, w: number, h: number, r = 5) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, Math.max(0, w), h, r);
+  }
+  /** drawImage arguments for a glowing dot centred on (x, y). */
+  function dot(colour: string, r: number, x: number, y: number): [HTMLCanvasElement, number, number, number, number] {
+    const img = glow(colour, r, light);
+    const s = img.width / 2;
+    return [img, x - s / 2, y - s / 2, s, s];
+  }
+  /** Angle in maths orientation (counter-clockwise, y up) to a point on a circle. */
+  const onCircle = (cx: number, cy: number, r: number, a: number) => [cx + r * Math.cos(a), cy - r * Math.sin(a)];
+
+  // ---------- clocks, as the tour draws them ----------
+  function face(cx: number, cy: number, R: number) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, TAU);
+    ctx.fillStyle = ink(0.035);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.22);
+    ctx.lineWidth = compact ? 3 : 1.4;
+    ctx.stroke();
+  }
+  function hand(cx: number, cy: number, r: number, a: number, col: string, width: number, alpha = 1) {
+    const [x, y] = onCircle(cx, cy, r, a);
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    ctx.restore();
+    return [x, y];
+  }
+  function pivot(cx: number, cy: number) {
+    ctx.fillStyle = ink(0.9);
+    ctx.beginPath();
+    ctx.arc(cx, cy, compact ? 6 : 3, 0, TAU);
+    ctx.fill();
+  }
+
+  // ---------- the tour ----------
+  const chapters = [
+    { dur: 17, title: 'Where it sits', body: 'Each word enters the model as a list of numbers. Attention gets these lists with no order, so a second list, for the word’s place, is added first.' },
+    { dur: 14, title: 'One clock', body: 'A hand turns the same amount, 32°, for each place. Its tip gives the place two numbers: how far up and how far across. Alone, it soon comes back round.' },
+    { dur: 14.5, title: 'Several clocks', body: 'Add slower clocks, like the minute and hour hands of a watch. Read together, the hands give every place a set that no other place has.' },
+    { dur: 14, title: 'Neighbours look alike', body: 'Places next to each other have nearly the same hands, and far places differ. The curve shows how alike every place is to one place.' },
+    { dur: 14, title: 'Same step, same turn', body: 'Step 3 places ahead and every hand turns by its own fixed angle, wherever you start. So the model can learn “the word 3 back” once, for every place.' },
+    { dur: Infinity, title: 'Try it', body: 'Move any slider, or see the same clocks in 3D: as a donut, and as a sentence.' },
+  ];
+  /** The controls each chapter can show; the others take the reader to “Try it”. */
+  const REL: (string[] | null)[] = [[], ['pos'], ['pos'], ['pos', 'off'], ['pos', 'off'], null];
+  /** 0, 1, 2, … n: one step every `every` seconds from `at`, each step eased. */
+  function steps(t: number, at: number, every: number, n: number) {
+    const u = Math.max(0, (t - at) / every), k = Math.floor(u);
+    return k >= n ? n : k + ease(Math.min(1, (u - k) / 0.6));
+  }
+  type Cur = { p: number; k: number };
+  function tourAt(ch: number, t: number): Cur {
+    if (ch === 1) return { p: steps(t, 1, 0.65, 12), k: 0 };
+    if (ch === 2) return { p: steps(t, 0.8, 0.6, 12), k: 0 };
+    if (ch === 3) return { p: 20, k: lerp(1, 30, beat(t, 3.5, 10.5)) };
+    if (ch === 4) return { p: 30 * Math.min(1, Math.max(0, (t - 1.5) / 10)), k: 3 };
+    return { p: 0, k: 3 };
+  }
+  /** What the stage showed last frame, for the reader to take over from. */
+  let cur: Cur = { p: 0, k: 3 };
+  let keep = false;
+
+  // ---------- the breadcrumb: where in the model this is ----------
+  function crumbs() {
+    const items = compact ? ['word', '+ place', 'attention'] : ['words', '+ place', 'attention', 'feed-forward'];
+    const hot = '+ place';
+    const o: TextOpt = { size: 12, colour: ink(0.5) }, oh: TextOpt = { size: 12, weight: 700, colour: ACC() };
+    const sep = '  →  ', pad = compact ? 14 : 8;
+    const ws = items.map((s) => widthOf(s, s === hot ? oh : o) + (s === hot ? 2 * pad : 0));
+    const total = ws.reduce((a, b) => a + b, 0) + widthOf(sep, o) * (items.length - 1);
+    let x = 972 - total;
+    const y = compact ? 34 : 30;
+    items.forEach((s, k) => {
+      if (k) x += put(sep, x, y, o);
+      if (s === hot) {
+        const h = fpx(12) + (compact ? 14 : 8);
+        rr(x, y - h / 2, ws[k], h, h / 2);
+        ctx.fillStyle = withAlpha(ACC(), 0.16);
+        ctx.fill();
+        put(s, x + pad, y, oh);
+      } else put(s, x, y, o);
+      x += ws[k];
+    });
+  }
+
+  // ---------- chapter 1: where the list for a place is added ----------
+  const SENT0 = [1, 2, 3];
+  const CAPS: [number, number, string, string][] = [
+    [0.6, 3.4, 'Each word goes up into the block as its own list of numbers.', 'Each word goes up as its own list of numbers.'],
+    [3.4, 8.4, 'Swap “dog” and “man”: the same three lists go up, so attention cannot tell the two sentences apart.', 'Swapped: the same three lists go up, so attention cannot tell the sentences apart.'],
+    [8.4, 12.2, 'Now the list for each place is added to the word standing there.', 'Now the list for each place is added to the word there.'],
+    [12.2, Infinity, 'Swap again: “dog” at place 2 is now a different list from “dog” at place 0.', 'Swap again: “dog” at place 2 is now a different list.'],
+  ];
+  function drawWhere(T: number) {
+    const c = compact;
+    const X = c ? [190, 500, 810] : [300, 500, 700];
+    const Y = c
+      ? { b0: 166, ffn: 214, att: 298, b1: 336, sumL: 0, sum: 372, plL: 434, pl: 458, wd: 508, chip: 562, cap: 630 }
+      : { b0: 186, ffn: 238, att: 328, b1: 370, sumL: 412, sum: 426, plL: 474, pl: 488, wd: 534, chip: 578, cap: 636 };
+    const cell = c ? 14 : 9, gap = c ? 2 : 1.5, sh = c ? 16 : 11, sw = 16 * cell + 15 * gap;
+    const so = { light, ink, cell, gap, h: sh, more: false };
+    const lw = c ? 4 : 2;
+    const aW = beat(T, 0, 0.6), aL = beat(T, 0.6, 1.4), aB = beat(T, 1.4, 2.2), aP = beat(T, 9.2, 10.2), aS = beat(T, 10.4, 11.2);
+    const swap = beat(T, 3.4, 4.6) - beat(T, 7.4, 8.4) + beat(T, 12.2, 13.4);
+    // where each word of "dog bites man" stands: dog and man trade places
+    const wx = (j: number) => (j === 1 ? X[1] : lerp(X[j], X[2 - j], swap));
+    const atCol = (col: number) => (col === 1 ? [VOCAB[2].v] : col === 0 ? [VOCAB[1].v, VOCAB[3].v] : [VOCAB[3].v, VOCAB[1].v]);
+    const wordAt = (col: number) => {
+      const vs = atCol(col);
+      return vs.length === 1 ? vs[0] : vs[0].map((x, n) => lerp(x, vs[1][n], swap));
+    };
+    const nameAt = (col: number) => (col === 1 ? 'bites' : (col === 0) === swap < 0.5 ? 'dog' : 'man');
+    const bx0 = c ? 24 : 172, bx1 = c ? 976 : 828;
+    const chipH = fpx(16) + (c ? 18 : 14);
+
+    // the block: attention, then feed-forward, for every word
+    ctx.save();
+    ctx.globalAlpha = aB;
+    rr(bx0, Y.b0, bx1 - bx0, Y.b1 - Y.b0, 14);
+    ctx.fillStyle = ink(0.025);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.16);
+    ctx.lineWidth = c ? 2.5 : 1.2;
+    ctx.stroke();
+    put('one block of the model', bx0, Y.b0 - (c ? 22 : 14), { size: 13, colour: ink(0.5) });
+    if (!c) put('real models stack dozens of these', bx1, Y.b0 - 14, { size: 13, align: 'right', colour: ink(0.4) });
+    ctx.restore();
+
+    // what goes up: each word's list at first, the sums once places are added
+    ctx.strokeStyle = ink(0.22);
+    ctx.lineWidth = lw;
+    for (let j = 0; j < 3; j++) {
+      ctx.globalAlpha = aL;
+      ctx.beginPath();
+      ctx.moveTo(wx(j), Y.chip - chipH / 2);
+      ctx.lineTo(wx(j), Y.wd + sh);
+      ctx.stroke();
+      ctx.globalAlpha = aB * (1 - aS);
+      ctx.beginPath();
+      ctx.moveTo(wx(j), Y.wd);
+      ctx.lineTo(wx(j), Y.b0 + 10);
+      ctx.stroke();
+      ctx.globalAlpha = aS;
+      ctx.beginPath();
+      ctx.moveTo(X[j], Y.sum);
+      ctx.lineTo(X[j], Y.b0 + 10);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.save();
+    ctx.globalAlpha = aB;
+    const bandH = fpx(14) + (c ? 22 : 14);
+    rr(bx0 + 10, Y.att - bandH / 2, bx1 - bx0 - 20, bandH, bandH / 2);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = ink(0.07);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.25);
+    ctx.lineWidth = c ? 2.5 : 1.2;
+    ctx.stroke();
+    put('attention', bx0 + 26, Y.att, { size: 14, weight: 600, colour: ink(0.75) });
+    const fw = c ? 250 : 120, fh = fpx(13) + (c ? 18 : 12);
+    for (const x of X) {
+      rr(x - fw / 2, Y.ffn - fh / 2, fw, fh, 8);
+      ctx.fillStyle = bg();
+      ctx.fill();
+      ctx.fillStyle = ink(0.05);
+      ctx.fill();
+      ctx.strokeStyle = ink(0.25);
+      ctx.lineWidth = c ? 2.5 : 1.2;
+      ctx.stroke();
+      put('feed-forward', x, Y.ffn, { size: 13, align: 'center', colour: ink(0.7) });
+    }
+    ctx.restore();
+
+    // the lists: the word's, the one for its place, and their sum
+    const box = (x: number, y: number, a: number) => {
+      ctx.globalAlpha = a;
+      rr(x - sw / 2 - 4, y - 4, sw + 8, sh + 8, 4);
+      ctx.fillStyle = bg();
+      ctx.fill();
+    };
+    for (let col = 0; col < 3; col++) {
+      if (aP > 0.01) {
+        box(X[col], Y.pl, aP);
+        strip(ctx, peAt(col), X[col] - sw / 2, Y.pl, { ...so, alpha: aP });
+        ctx.globalAlpha = 1;
+        put(`place ${col}`, X[col], Y.plL, { size: 13, weight: 700, align: 'center', colour: ACC(), alpha: aP });
+      }
+      if (aS > 0.01) {
+        const pe = peAt(col);
+        box(X[col], Y.sum, aS);
+        strip(ctx, wordAt(col).map((x, n) => x + pe[n]), X[col] - sw / 2, Y.sum, { ...so, scale: 1.2, alpha: aS });
+        ctx.globalAlpha = 1;
+        if (!c) put(`${nameAt(col)} at place ${col}`, X[col], Y.sumL, { size: 13, weight: 600, align: 'center', colour: ink(0.75), alpha: aS });
+      }
+    }
+    for (let j = 0; j < 3; j++) {
+      box(wx(j), Y.wd, aL);
+      strip(ctx, VOCAB[SENT0[j]].v, wx(j) - sw / 2, Y.wd, { ...so, scale: 1.2, alpha: aL });
+    }
+    ctx.globalAlpha = 1;
+    // the words themselves
+    for (let j = 0; j < 3; j++) {
+      const v = VOCAB[SENT0[j]], col = wordCol(SENT0[j]);
+      const w = widthOf(v.w, { size: 16, weight: 600 }) + 26, x = wx(j);
+      ctx.globalAlpha = aW;
+      rr(x - w / 2, Y.chip - chipH / 2, w, chipH, 8);
+      ctx.fillStyle = bg();
+      ctx.fill();
+      ctx.fillStyle = withAlpha(col, 0.14);
+      ctx.fill();
+      ctx.strokeStyle = withAlpha(col, 0.8);
+      ctx.lineWidth = c ? 2.5 : 1.3;
+      ctx.stroke();
+      put(v.w, x, Y.chip, { size: 16, weight: 700, align: 'center', colour: col });
+    }
+    ctx.globalAlpha = 1;
+    // what each row is
+    if (!c) {
+      const lx = X[0] - sw / 2 - 18, o: TextOpt = { size: 13, align: 'right', colour: ink(0.6) };
+      put("the word's list of numbers", lx, Y.wd + sh / 2, { ...o, alpha: aL });
+      put('+ the list for its place', lx, Y.pl + sh / 2, { ...o, colour: ACC(), alpha: aP });
+      put('= what goes up', lx, Y.sum + sh / 2, { ...o, alpha: aS });
+    }
+    // what just happened, in a sentence
+    for (const [a, b, long, short] of CAPS) {
+      const al = (a < 1 ? beat(T, a, a + 0.5) : beat(T, a + 0.2, a + 0.7)) * (b === Infinity ? 1 : 1 - beat(T, b - 0.3, b));
+      if (al > 0.01) para(c ? short : long, 500, Y.cap, c ? 940 : 900, { size: 15, weight: 600, colour: ink(0.8), alpha: al });
+    }
+    return { swapped: swap > 0.5, added: aS > 0.5 };
+  }
+
+  // ---------- chapter 2: one clock ----------
+  function drawOne(P: number, reveal: number) {
+    const c = compact, w = omega(ONE), col = rowColour(ONE), tc = rowText(ONE);
+    const cx = c ? 262 : 300, cy = c ? 410 : 420, R = c ? 140 : 158;
+    const top = Math.floor(P + 1e-6), from = Math.max(0, top - 12);
+    const q0 = top >= 11 ? top - 11 : -1, show = reveal > 0.01 && q0 >= 0;
+    // the two axes the hand's two numbers are read on
+    ctx.strokeStyle = ink(0.1);
+    ctx.lineWidth = c ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - R - 10, cy);
+    ctx.lineTo(cx + R + 10, cy);
+    ctx.moveTo(cx, cy - R - 10);
+    ctx.lineTo(cx, cy + R + 10);
+    ctx.stroke();
+    face(cx, cy, R);
+    // where the hand pointed at each place so far: a second round sits further out
+    const step = c ? 36 : 22, gapDeg = c ? 16 : 8;
+    // the current place and its look-alike first, then any label with room
+    const order = [top, ...(q0 >= 0 ? [q0] : [])];
+    for (let q = top; q >= from; q--) if (q !== top && q !== q0) order.push(q);
+    const lapOf = (q: number) => Math.floor(((q - from) * w) / TAU + 1e-9);
+    const named: number[] = [];
+    for (const q of order) {
+      const a = q * w, lap = lapOf(q);
+      const [dx, dy] = onCircle(cx, cy, R, a);
+      const hot = show && q === q0, now = q === top;
+      ctx.fillStyle = hot ? pink() : now ? col : ink(0.45);
+      ctx.beginPath();
+      ctx.arc(dx, dy, c ? 7 : 3.5, 0, TAU);
+      ctx.fill();
+      if (named.some((n) => lapOf(n) === lap && apart(n * w, a) < gapDeg)) continue;
+      named.push(q);
+      const [lx, ly] = onCircle(cx, cy, R + step + lap * step, a);
+      put(String(q), lx, ly, {
+        size: 13, align: 'center', weight: hot || now ? 700 : 500, halo: inv(0.9),
+        colour: hot ? pink() : now ? tc : ink(0.55),
+      });
+    }
+    // the earlier place it can hardly be told from
+    if (show) hand(cx, cy, R - 4, q0 * w, pink(), c ? 6 : 3, reveal);
+    const [tx, ty] = hand(cx, cy, R, P * w, col, c ? 9 : 4.5);
+    // its two numbers: how far up the tip is, and how far across
+    ctx.save();
+    ctx.setLineDash(c ? [10, 8] : [4, 4]);
+    ctx.strokeStyle = ink(0.45);
+    ctx.lineWidth = c ? 3 : 1.4;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(tx, cy);
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(cx, ty);
+    ctx.stroke();
+    ctx.restore();
+    ctx.drawImage(...dot(col, c ? 8 : 5, tx, ty));
+    pivot(cx, cy);
+    if (!c) {
+      put('up', tx + (tx >= cx ? 8 : -8), (ty + cy) / 2, { size: 12, align: tx >= cx ? 'left' : 'right', colour: ink(0.6), halo: inv(0.9) });
+      put('across', (tx + cx) / 2, ty + (ty <= cy ? -12 : 12), { size: 12, align: 'center', colour: ink(0.6), halo: inv(0.9) });
+    }
+
+    // what it says
+    const x0 = c ? 500 : 560, up = Math.sin(P * w), across = Math.cos(P * w);
+    put(`place ${Math.round(P)}`, x0, c ? 178 : 200, { size: c ? 40 : 30, weight: 700, colour: ink(0.95) });
+    put(`turns ${Math.round(deg(w))}° for each place`, x0, c ? 232 : 246, { size: 15, weight: 600, colour: tc });
+    put(`back round after ${fmtPeriod(period(ONE))} places`, x0, c ? 272 : 272, { size: 15, colour: ink(0.65) });
+    if (!c) put('its two numbers for this place:', x0, 326, { size: 13, colour: ink(0.55) });
+    const cs = c ? 36 : 24;
+    const rows: [string, number, number, number][] = c
+      ? [['up', up, x0, 338], ['across', across, x0, 392]]
+      : [['up', up, x0, 360], ['across', across, x0 + 170, 360]];
+    for (const [lab, v, x, y] of rows) {
+      strip(ctx, [v], x, y - cs / 2, { light, ink, cell: cs, scale: 1, more: false });
+      put(`${lab} ${fixed(v, 2)}`, x + cs + (c ? 16 : 10), y, { size: 15, mono: true, colour: ink(0.85) });
+    }
+    if (show) {
+      const d = Math.round(apart(q0 * w, P * w));
+      put(c ? `${q0} and ${top}: ${d}° apart` : `place ${q0} and place ${top}: only ${d}° apart`, x0, c ? 478 : 444, { size: 18, weight: 700, colour: pink(), alpha: reveal });
+      put(c ? 'nearly the same' : 'alone, this clock can hardly tell them apart', x0, c ? 520 : 476, { size: 15, colour: ink(0.7), alpha: reveal });
+    }
+  }
+
+  // ---------- chapter 3: several clocks ----------
+  function drawThree(P: number, reveal: number) {
+    const c = compact, X = c ? [170, 500, 830] : [190, 500, 810], cy = c ? 390 : 395, R = c ? 118 : 106;
+    const top = Math.round(P), q0 = top >= 11 ? top - 11 : -1, show = reveal > 0.01 && q0 >= 0;
+    const ho: TextOpt = { size: c ? 18 : 22, weight: 700 };
+    if (show)
+      pieces([[`place ${top}`, ink(0.95)], ['  and  ', ink(0.5)], [`place ${q0}`, pink()]], 500, c ? 140 : 168, ho);
+    else put(`place ${top}`, 500, c ? 140 : 168, { ...ho, align: 'center', colour: ink(0.95) });
+    TRIO.forEach((i, n) => {
+      const x = X[n], w = omega(i), col = rowColour(i), tc = rowText(i);
+      if (!c) {
+        put(`${Math.round(deg(w))}° per place`, x, cy - R - 42, { size: 15, weight: 700, align: 'center', colour: tc });
+        put(`round every ${fmtPeriod(period(i))} places`, x, cy - R - 20, { size: 13, align: 'center', colour: ink(0.55) });
+      } else put(`${Math.round(deg(w))}° a place`, x, cy - R - 36, { size: 14, weight: 700, align: 'center', colour: tc });
+      face(x, cy, R);
+      if (show) hand(x, cy, R - 6, q0 * w, pink(), c ? 6 : 3, reveal);
+      const [tx, ty] = hand(x, cy, R, P * w, col, c ? 9 : 4.5);
+      ctx.drawImage(...dot(col, c ? 7 : 4.5, tx, ty));
+      pivot(x, cy);
+      if (show) {
+        const d = apart(q0 * w, P * w);
+        put(`${Math.round(d)}° apart`, x, cy + R + 32, { size: 16, weight: 700, align: 'center', colour: d < 15 ? pink() : ink(0.85), alpha: reveal });
+      }
+    });
+    if (show)
+      para(
+        c ? 'Same on the fast clock, apart on the slower ones: the set of hands tells them apart.'
+          : 'Almost the same on the fast clock, far apart on the slower ones: the set of hands tells the two places apart.',
+        500, cy + R + (c ? 96 : 88), c ? 940 : 900, { size: 15, weight: 600, colour: ink(0.8), alpha: reveal }
+      );
+  }
+
+  // ---------- the curve: how alike every place is to place P ----------
+  type Box = { x0: number; x1: number; s1: number; s0: number; pillY: number; pillH: number; tickY: number; ticks: number[] };
+  function drawCurve(P: number, k: number, B: Box) {
+    const cw = (B.x1 - B.x0) / N, xAt = (q: number) => B.x0 + (q + 0.5) * cw;
+    const yAt = (s: number) => B.s0 - Math.max(-0.6, s) * (B.s0 - B.s1);
+    ctx.strokeStyle = ink(0.12);
+    ctx.lineWidth = compact ? 2 : 1;
+    ctx.setLineDash(compact ? [6, 8] : [3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(B.x0, B.s0);
+    ctx.lineTo(B.x1, B.s0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const path = () => {
+      ctx.beginPath();
+      const n = N * 3;
+      for (let j = 0; j <= n; j++) {
+        const q = (j / n) * N - 0.5;
+        j ? ctx.lineTo(xAt(q), yAt(sim(q - P))) : ctx.moveTo(xAt(q), yAt(sim(q - P)));
+      }
+    };
+    path();
+    ctx.save();
+    ctx.lineTo(xAt(N - 0.5), B.s0);
+    ctx.lineTo(xAt(-0.5), B.s0);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, B.s1, 0, B.s0);
+    g.addColorStop(0, withAlpha(simC(), light ? 0.3 : 0.32));
+    g.addColorStop(1, withAlpha(simC(), 0));
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.restore();
+    path();
+    if (!light) {
+      ctx.strokeStyle = withAlpha(simC(), 0.18);
+      ctx.lineWidth = compact ? 10 : 6;
+      ctx.stroke();
+    }
+    ctx.strokeStyle = simC();
+    ctx.lineWidth = compact ? 4 : 2;
+    ctx.stroke();
+    // one pill per place, lit by how alike it is
+    const pi = Math.round(P), gi = Math.round(P + k);
+    for (let q = 0; q < N; q++) {
+      const s = Math.max(0, sim(q - P));
+      ctx.fillStyle = q === pi ? ink(0.95) : q === gi && k > 0 ? pink() : withAlpha(simC(), 0.07 + 0.85 * s * s);
+      rr(B.x0 + q * cw + 0.8, B.pillY, cw - 1.6, B.pillH, 2);
+      ctx.fill();
+    }
+    for (const q of B.ticks) put(String(q), xAt(q), B.tickY, { size: cz(11), align: 'center', colour: ink(0.45) });
+    // the second place, where the reader can see it
+    if (k > 0 && P + k <= N - 0.5) {
+      const x = xAt(P + k), y = yAt(sim(k)), right = x < B.x1 - 90;
+      ctx.drawImage(...dot(pink(), compact ? 7 : 4.5, x, y));
+      put(fixed(sim(k), 2), x + (right ? 12 : -12), y - (compact ? 22 : 12), {
+        size: 14, weight: 700, align: right ? 'left' : 'right', colour: pink(), halo: inv(0.85),
+      });
+    }
+    return xAt;
+  }
+
+  // ---------- chapter 4: neighbours look alike ----------
+  function drawNear(P: number, k: number) {
+    const c = compact, q = P + k;
+    pieces([[`place ${Math.round(P)}`, ink(0.95)], ['  and  ', ink(0.5)], [`place ${Math.round(q)}`, pink()]], 500, c ? 132 : 160, { size: c ? 18 : 20, weight: 700 });
+    const X = c ? [250, 500, 750] : [330, 500, 670], cy = c ? 222 : 232, R = c ? 52 : 44;
+    TRIO.forEach((i, n) => {
+      const w = omega(i), col = rowColour(i);
+      face(X[n], cy, R);
+      hand(X[n], cy, R - 3, q * w, pink(), c ? 6 : 3);
+      const [tx, ty] = hand(X[n], cy, R, P * w, col, c ? 8 : 4);
+      ctx.drawImage(...dot(col, c ? 6 : 3.5, tx, ty));
+      pivot(X[n], cy);
+    });
+    if (!c) put("three of the model's eight clocks", X[2] + R + 22, cy, { size: 13, colour: ink(0.5) });
+    const B: Box = c
+      ? { x0: 60, x1: 960, s1: 340, s0: 462, pillY: 542, pillH: 20, tickY: 588, ticks: [0, 64, 127] }
+      : { x0: 90, x1: 950, s1: 350, s0: 470, pillY: 556, pillH: 12, tickY: 584, ticks: [0, 16, 32, 48, 64, 80, 96, 112, 127] };
+    put(c ? `how alike each place is to ${Math.round(P)}` : `how alike each place is to place ${Math.round(P)}, over all eight clocks`, B.x0, B.s1 - (c ? 42 : 30), { size: 13, weight: 600, colour: ink(0.65) });
+    if (!c) put('1 = the same hands', B.x1, B.s1 - 30, { size: 12, align: 'right', colour: ink(0.45) });
+    put('1', B.x0 - 10, B.s1, { size: 12, align: 'right', colour: ink(0.45) });
+    put('0', B.x0 - 10, B.s0, { size: 12, align: 'right', colour: ink(0.45) });
+    const xAt = drawCurve(P, k, B);
+    ctx.strokeStyle = ink(light ? 0.4 : 0.32);
+    ctx.lineWidth = c ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(xAt(P), B.s1 - 6);
+    ctx.lineTo(xAt(P), B.pillY);
+    ctx.stroke();
+  }
+
+  // ---------- chapter 5: the same step turns every hand the same ----------
+  function drawStep(P: number, k: number) {
+    const c = compact, A = Math.round(P), Bq = Math.round(P + k);
+    pieces([[`place ${A}`, ink(0.95)], ['  →  ', ink(0.5)], [`place ${Bq}`, pink()]], 500, c ? 132 : 165, { size: c ? 18 : 22, weight: 700 });
+    const X = c ? [170, 500, 830] : [190, 500, 810], cy = c ? 322 : 345, R = c ? 100 : 88;
+    TRIO.forEach((i, n) => {
+      const x = X[n], w = omega(i), col = rowColour(i), tc = rowText(i), a = P * w, turn = (k * w) % TAU;
+      if (!c) put(`${Math.round(deg(w))}° per place`, x, cy - R - 22, { size: 14, weight: 700, align: 'center', colour: tc });
+      face(x, cy, R);
+      if (k > 0) {
+        ctx.strokeStyle = withAlpha(pink(), 0.85);
+        ctx.lineWidth = c ? 6 : 3;
+        ctx.beginPath();
+        ctx.arc(x, cy, R * 0.5, -a, -(a + turn), true);
+        ctx.stroke();
+      }
+      hand(x, cy, R - 4, (P + k) * w, pink(), c ? 6 : 3);
+      const [tx, ty] = hand(x, cy, R, a, col, c ? 9 : 4.5);
+      ctx.drawImage(...dot(col, c ? 7 : 4.5, tx, ty));
+      pivot(x, cy);
+      put(`turns ${Math.round(deg(k * w))}°`, x, cy + R + (c ? 36 : 30), { size: 16, weight: 700, align: 'center', colour: pink() });
+    });
+    // the places, with the step between the two
+    const n = P + k <= 40 ? 41 : N, x0 = c ? 40 : 90, x1 = c ? 960 : 910, cw = (x1 - x0) / n;
+    const y = c ? 540 : 516, h = c ? 22 : 14, xAt = (q: number) => x0 + (q + 0.5) * cw;
+    for (let q = 0; q < n; q++) {
+      ctx.fillStyle = q === A ? ink(0.9) : q === Bq ? pink() : q > A && q < Bq ? withAlpha(pink(), 0.25) : ink(0.1);
+      rr(x0 + q * cw + 1, y, cw - 2, h, 2);
+      ctx.fill();
+    }
+    if (k > 0) {
+      const xa = xAt(P), xb = xAt(P + k), by = y - (c ? 12 : 8);
+      ctx.strokeStyle = pink();
+      ctx.lineWidth = c ? 3 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(xa, by + 4);
+      ctx.lineTo(xa, by);
+      ctx.lineTo(xb, by);
+      ctx.lineTo(xb, by + 4);
+      ctx.stroke();
+      put(`${k} steps`, (xa + xb) / 2, by - (c ? 22 : 13), { size: 13, weight: 700, align: 'center', colour: pink(), halo: inv(0.9) });
+    }
+    const ticks = n === 41 ? (c ? [0, 20, 40] : [0, 10, 20, 30, 40]) : c ? [0, 64, 127] : [0, 32, 64, 96, 127];
+    for (const q of ticks) put(String(q), xAt(q), y + h + (c ? 22 : 14), { size: 11, align: 'center', colour: ink(0.45) });
+    para(`alike: ${fixed(sim(k), 2)}, the same from every start`, 500, c ? 640 : 596, c ? 940 : 900, { size: 16, weight: 700, colour: simC() });
+  }
+
+  // ---------- chapter 6: all eight clocks, the donut and the sentence ----------
   const WX0 = 196, WX1 = 972, CELL = (WX1 - WX0) / N;
   const xq = (q: number) => WX0 + (q + 0.5) * CELL;
-  /** The similarity plot: s = 0 on SB, s = 1 SH above it. */
-  const SB = 104, SH = 50;
-  const ys = (s: number) => SB - Math.max(-0.6, s) * SH;
-  const PILL_Y = 140, PILL_H = 14;
-  const RY0 = 198, RH = 56, R = 22, CX = 118;
+  const RY0 = 200, RH = 48, R8 = 19, CX = 118, CELLX = 151;
   const rowY = (i: number) => RY0 + RH / 2 + i * RH;
-  /** Where each clock's two cells sit, between the dial and its wave. */
-  const CELLX = 151;
-  /** Room at the top for the word, its position code and their sum. */
-  const TOP = 70;
-
-  /** The band's word: a seeded handful of numbers, the same wherever it stands. */
-  const WORD = (() => {
-    let a = 7;
-    const r = () => ((a = (a * 1664525 + 1013904223) >>> 0) / 4294967296);
-    return Array.from({ length: D }, () => 0.55 * Math.sqrt(-2 * Math.log(Math.max(1e-9, r()))) * Math.cos(2 * Math.PI * r()));
-  })();
+  /** Where the reader's picture starts: under the headline. */
+  const tryTop = () => (compact ? 92 : 100);
+  const TRY_BOX: Box = { x0: WX0, x1: WX1, s1: 54, s0: 104, pillY: 140, pillH: 14, tickY: 167, ticks: [] };
   /** PE(p): sin and cos of every hand, pair by pair, in the order of the clocks. */
   const peAt = (p: number) => {
     const v: number[] = [];
     for (let i = 0; i < PAIRS; i++) v.push(Math.sin(p * omega(i)), Math.cos(p * omega(i)));
     return v;
   };
+
+  function drawSimilarity() {
+    put(compact ? 'how alike' : `how alike every place is to place ${Math.round(S.p)}`, WX0, 30, { colour: ink(0.6), size: cz(12.5), weight: 600 });
+    if (!compact) put('1 = the same hands', WX1, 30, { colour: ink(0.4), size: 11.5, align: 'right' });
+    drawCurve(S.p, S.k, { ...TRY_BOX, ticks: compact ? [0, 64, 127] : [0, 16, 32, 48, 64, 80, 96, 112, 127] });
+  }
+
+  function drawClocks(speed: number) {
+    if (!compact) put('how far up each hand is, place by place', WX0, RY0 - 12, { colour: ink(0.45), size: 11 });
+    const P = S.p, k = S.k, ghost = P + k <= N - 0.5 && k > 0;
+    for (let i = 0; i < PAIRS; i++) {
+      const cy = rowY(i), w = omega(i), col = rowColour(i);
+      const a = P * w, ag = (P + k) * w;
+      put(fmtPeriod(period(i)), 82, compact ? cy : cy - 7, { colour: rowText(i), size: cz(13), weight: 700, align: 'right' });
+      if (!compact) put('places', 82, cy + 9, { colour: ink(0.4), size: 10.5, align: 'right' });
+      // the wave: the hand's height, place by place
+      ctx.strokeStyle = ink(0.06);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(WX0, cy);
+      ctx.lineTo(WX1, cy);
+      ctx.stroke();
+      ctx.beginPath();
+      for (let x = WX0; x <= WX1; x += 1.5) {
+        const q = (x - WX0) / CELL - 0.5;
+        const y = cy - R8 * Math.sin(q * w);
+        x === WX0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      if (!light) {
+        ctx.strokeStyle = withAlpha(col, 0.13);
+        ctx.lineWidth = 6;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = withAlpha(col, 0.9);
+      ctx.lineWidth = compact ? 3 : 1.8;
+      ctx.stroke();
+      // the dotted line from the hand's tip to its point on the wave
+      const [tx, ty] = onCircle(CX, cy, R8, a);
+      const wx = xq(P), wy = cy - R8 * Math.sin(a);
+      ctx.strokeStyle = ink(0.16);
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(wx, wy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // the dial
+      ctx.fillStyle = ink(0.035);
+      ctx.strokeStyle = ink(0.2);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(CX, cy, R8 + 3, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      // a comet trail behind a turning hand
+      const span = Math.min(2.6, Math.abs(speed * w) * 0.3);
+      if (span > 0.02) {
+        const back = -Math.sign(speed), n = 14;
+        for (let j = 0; j < n; j++) {
+          const a0 = a + back * span * (j / n), a1 = a + back * span * ((j + 1) / n);
+          ctx.fillStyle = withAlpha(col, 0.32 * (1 - j / n));
+          ctx.beginPath();
+          ctx.moveTo(CX, cy);
+          ctx.arc(CX, cy, R8 - 1, -a0, -a1, a1 > a0);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      // the pink hand some steps ahead, and the arc it is turned by
+      if (k > 0) {
+        const turn = (k * w) % TAU;
+        ctx.strokeStyle = withAlpha(pink(), 0.85);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(CX, cy, R8 * 0.5, -a, -(a + turn), true);
+        ctx.stroke();
+        const [gx, gy] = onCircle(CX, cy, R8 - 2, ag);
+        ctx.strokeStyle = withAlpha(pink(), ghost ? 0.9 : 0.4);
+        ctx.beginPath();
+        ctx.moveTo(CX, cy);
+        ctx.lineTo(gx, gy);
+        ctx.stroke();
+      }
+      hand(CX, cy, R8, a, col, 2.6);
+      ctx.drawImage(...dot(col, 3.2, tx, ty));
+      ctx.fillStyle = ink(0.9);
+      ctx.beginPath();
+      ctx.arc(CX, cy, 2, 0, TAU);
+      ctx.fill();
+      // the two numbers this clock adds to the list: up and across
+      for (const [k2, v] of [[0, Math.sin(a)], [1, Math.cos(a)]] as [number, number][])
+        strip(ctx, [v], CELLX + k2 * 19, cy - 7.5, { light, ink, cell: 15, scale: 1, more: false });
+      if (ghost) ctx.drawImage(...dot(pink(), 3.4, xq(P + k), cy - R8 * Math.sin(ag)));
+      ctx.drawImage(...dot(col, 4.2, wx, wy));
+    }
+  }
+
+  function drawCursors() {
+    const top = 44, bottom = rowY(PAIRS - 1) + R8 + 6;
+    ctx.strokeStyle = ink(light ? 0.4 : 0.32);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xq(S.p), top);
+    ctx.lineTo(xq(S.p), bottom);
+    ctx.stroke();
+    if (S.k > 0 && S.p + S.k <= N - 0.5) {
+      ctx.strokeStyle = withAlpha(pink(), 0.55);
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xq(S.p + S.k), top);
+      ctx.lineTo(xq(S.p + S.k), bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  function drawCorner() {
+    const P = Math.round(S.p);
+    if (!compact) put('place', 24, 46, { colour: ink(0.5), size: 12 });
+    put(String(P), 24, 76, { colour: ink(0.95), size: 28, weight: 700 });
+    if (compact) return;
+    if (S.k > 0) {
+      put(`${S.k} ahead: place ${P + S.k}`, 24, 110, { colour: pink(), size: 14, weight: 650 });
+      put(`alike: ${fixed(sim(S.k), 2)}`, 24, 134, { colour: simC(), size: 13, weight: 600 });
+    } else put('0 steps ahead', 24, 110, { colour: ink(0.45), size: 13 });
+  }
+
   // ---------- the donut view ----------
   type V3 = [number, number, number];
   /** The two clocks that make the donut: [around the tube, around the ring]. */
   const DONUT: Record<string, [number, number]> = { mixed: [2, 5], fast: [0, 1], slow: [6, 7] };
   const cam = { ang: 0, tilt: 0.6, turned: false, t: 0 };
   const DN = { x: 610, y: 330, s: 88, R: 2.2, r: 0.95 };
-  const TAU = Math.PI * 2;
   /** A point on the donut: th around the ring, ph around the tube. */
   const onTorus = (th: number, ph: number): V3 => {
     const d = DN.R + DN.r * Math.cos(ph);
@@ -208,8 +917,10 @@ import Try from '../../../components/sim/Try.astro';
     const f = 12 / (12 - z2), ext = DN.R + DN.r;
     return { x: DN.x + x * DN.s * f, y: DN.y - y * DN.s * f, front: Math.max(0, Math.min(1, (z2 + ext) / (2 * ext))) };
   }
+  /** The sentence under the result strip for the 3D views. */
+  let viewNote = '';
 
-  /** Two clocks make a donut, and the positions a coil around it. */
+  /** Two clocks make a donut, and the places a coil around it. */
   function drawDonut(dt: number) {
     if (!cam.turned) {
       cam.t += dt;
@@ -219,7 +930,6 @@ import Try from '../../../components/sim/Try.astro';
     const wt = omega(ti), wr = omega(ri), ct = rowColour(ti), cr = rowColour(ri);
     const at = (q: number) => cam3(onTorus(q * wr, q * wt));
     const P = S.p, k = S.k, ghost = k > 0 && P + k <= N - 1;
-
     // the donut: rings and tube circles, fainter at the back
     const buckets = Array.from({ length: 5 }, () => new Path2D());
     const seg = (a: V3, b: V3) => {
@@ -241,16 +951,14 @@ import Try from '../../../components/sim/Try.astro';
       ctx.strokeStyle = ink(0.025 + i * 0.022);
       ctx.stroke(b);
     });
-
-    // the coil: every position from 0 to 127, glowing where it looks like p
+    // the coil: every place from 0 to 127, glowing where it looks like place p
     const STEP = 0.2, base = light ? '#9ca3af' : '#6b7280';
     let prev = at(0);
     for (let q = STEP; q <= N - 1 + 1e-9; q += STEP) {
-      // only what really looks like p glows, so near misses on the donut stay dark
       const c = at(q), s = Math.max(0, (sim(q - STEP / 2 - P) - 0.4) / 0.6), f = (prev.front + c.front) / 2;
       const inK = ghost && q > P && q - STEP < P + k;
       ctx.strokeStyle = inK
-        ? withAlpha(PINK, 0.35 + 0.65 * f)
+        ? withAlpha(pink(), 0.35 + 0.65 * f)
         : s > 0.02
           ? withAlpha(mix(base, simC(), Math.min(1, s * 1.5)), 0.3 + 0.7 * f)
           : ink(0.12 + 0.4 * f);
@@ -267,9 +975,8 @@ import Try from '../../../components/sim/Try.astro';
       ctx.beginPath();
       ctx.arc(c.x, c.y, 2.4, 0, TAU);
       ctx.fill();
-      say(ctx, String(q), c.x + 7, c.y - 6, { colour: ink(0.25 + 0.5 * c.front), size: cz(11), halo: inv(0.7) });
+      put(String(q), c.x + 7, c.y - 6, { colour: ink(0.25 + 0.5 * c.front), size: cz(11), halo: inv(0.7) });
     }
-
     // the two hands that place p: slow around the ring, then fast around the tube
     const thP = P * wr;
     const o = cam3([0, 0, 0]), core = cam3([DN.R * Math.sin(thP), 0, DN.R * Math.cos(thP)]);
@@ -301,15 +1008,13 @@ import Try from '../../../components/sim/Try.astro';
       ctx.arc(pt.x, pt.y, r, 0, TAU);
       ctx.fill();
     }
-
     if (ghost) {
       const g = at(P + k);
-      ctx.drawImage(...dot(PINK, 5, g.x, g.y));
-      say(ctx, `p + k = ${Math.round(P + k)}`, g.x + 10, g.y + 16, { colour: PINK, size: cz(12.5), weight: 700, halo: inv(0.85) });
+      ctx.drawImage(...dot(pink(), 5, g.x, g.y));
+      put(`place ${Math.round(P + k)}`, g.x + 10, g.y + 16, { colour: pink(), size: cz(12.5), weight: 700, halo: inv(0.85) });
     }
     ctx.drawImage(...dot(light ? '#1c1e24' : '#e8e9ec', 6, tip.x, tip.y));
-    say(ctx, `p = ${Math.round(P)}`, tip.x + 11, tip.y - 10, { colour: ink(0.95), size: 13.5, weight: 700, halo: inv(0.85) });
-
+    put(`place ${Math.round(P)}`, tip.x + 11, tip.y - 10, { colour: ink(0.95), size: 13.5, weight: 700, halo: inv(0.85) });
     // the two dials it is made of
     const dial = (i: number, cy: number, title: string) => {
       const col = rowColour(i), cx = 54, r = 24;
@@ -320,49 +1025,41 @@ import Try from '../../../components/sim/Try.astro';
       ctx.arc(cx, cy, r + 3, 0, TAU);
       ctx.fill();
       ctx.stroke();
-      ctx.lineCap = 'round';
       if (ghost) {
         const [gx, gy] = onCircle(cx, cy, r, (P + k) * omega(i));
-        ctx.strokeStyle = withAlpha(PINK, 0.8);
+        ctx.strokeStyle = withAlpha(pink(), 0.8);
         ctx.lineWidth = 1.5;
+        ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(gx, gy);
         ctx.stroke();
+        ctx.lineCap = 'butt';
       }
-      const [hx, hy] = onCircle(cx, cy, r, P * omega(i));
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
-      ctx.lineCap = 'butt';
-      say(ctx, title, cx + 38, cy - 6, { colour: col, size: 13, weight: 700 });
-      if (!compact) say(ctx, `every ${fmtPeriod(period(i))} steps`, cx + 38, cy + 14, { colour: ink(0.5), size: 11.5 });
+      hand(cx, cy, r, P * omega(i), col, 3);
+      put(title, cx + 38, cy - 6, { colour: rowText(i), size: 13, weight: 700 });
+      if (!compact) put(`round every ${fmtPeriod(period(i))} places`, cx + 38, cy + 14, { colour: ink(0.5), size: 11.5 });
     };
-    if (!compact) say(ctx, 'two of the eight clocks', 24, 182, { colour: ink(0.5), size: 12 });
+    if (!compact) put('two of the eight clocks', 24, 182, { colour: ink(0.5), size: 12 });
     dial(ri, 226, 'around the ring');
     dial(ti, 296, 'around the tube');
-
-    // what it means
     const turns = ((N - 1) * wr) / TAU;
     viewNote =
       S.pair === 'fast'
-        ? 'Two fast clocks: the coil wraps round and far-apart positions land close together.'
+        ? 'Two fast clocks: the coil wraps round, so far-apart places land close.'
         : S.pair === 'slow'
-          ? 'Two slow clocks: p and p + 1 sit almost on top of each other.'
+          ? 'Two slow clocks: neighbouring places sit almost on top of each other.'
           : turns < 0.8
-            ? `The slow hand turns only ${Math.round(turns * 100)}% of the way round in 128 positions.`
-            : 'Every position gets its own spot, and stepping k ahead is the same twist everywhere.';
+            ? `The slow hand turns only ${Math.round(turns * 100)}% of the way round in 128 places.`
+            : 'Each place gets its own spot, and a step ahead is the same twist everywhere.';
   }
 
   // ---------- the sentence view ----------
   /**
-   * Four words in a small 3D embedding space. Around each one sits the same
-   * little donut, made of two clocks: every place PE can move that word to.
-   * A token is its word plus PE(its position), so it lands on its word's
-   * donut at the spot for its position.
+   * Four words in a small 3D space. Around each one sits the same little
+   * donut, made of two clocks: everywhere the list for a place can move that
+   * word. A word at a place is its word plus that list, so it lands on its
+   * word's donut at the spot for its place.
    */
   const VOCAB = [
     { w: 'the', at: [0.3, -1.55, 0.5] as V3, colour: '#cbd5e1', deep: '#475569' },
@@ -378,7 +1075,7 @@ import Try from '../../../components/sim/Try.astro';
   /** The clocks of the little donuts: the fastest round the tube, the second round the ring. */
   const MINI = { R: 0.8, r: 0.24, tube: 0, ring: 1, upto: 5 };
   const wcam = { ang: 0.25, tilt: 0.62, turned: false, t: 0 };
-  const WF = { x: 620, y: 318, s: 108 };
+  const WF = { x: 620, y: 268, s: 96 };
   function wproj(v: V3) {
     const ca = Math.cos(wcam.ang), sa = Math.sin(wcam.ang);
     const x = v[0] * ca + v[2] * sa, z = -v[0] * sa + v[2] * ca;
@@ -387,12 +1084,12 @@ import Try from '../../../components/sim/Try.astro';
     const f = 12 / (12 - z2);
     return { x: WF.x + x * WF.s * f, y: WF.y - y * WF.s * f, z: z2, front: Math.max(0, Math.min(1, (z2 + 3.2) / 6.4)) };
   }
-  /** Word plus PE(q), as drawn: the spot for q on the word's donut, scaled by how far PE is switched on. */
+  /** Word plus the list for place q, as drawn: the spot for q on the word's donut, scaled by how far the lists are switched on. */
   const onMini = (c: V3, q: number, amp: number, ph0 = q * omega(MINI.tube)): V3 => {
     const th = q * omega(MINI.ring), d = MINI.R + MINI.r * Math.cos(ph0);
     return [c[0] + amp * d * Math.sin(th), c[1] + amp * MINI.r * Math.sin(ph0), c[2] + amp * d * Math.cos(th)];
   };
-  /** Where each token is drawn, eased so a change of sentence slides it along its donut. */
+  /** Where each word is drawn, eased so a change of sentence slides it along its donut. */
   const qShown: Record<string, number> = {};
   let peD = 1;
   const tokensOf = (sent: number[]) => {
@@ -404,25 +1101,25 @@ import Try from '../../../components/sim/Try.astro';
   };
   const wordCol = (j: number) => (light ? VOCAB[j].deep : VOCAB[j].colour);
 
-  /** The top band in this view: the five vectors attention receives. */
+  /** The top band in this view: the five lists attention gets. */
   function drawTokens() {
     const toks = tokensOf(SENTS[S.sent]);
     const o = { light, ink, cell: 7, gap: 1.3, scale: 1.2, bg: inv(1), size: 15 };
     if (!compact) {
-      say(ctx, 'attention', 24, 30, { colour: ink(0.55), size: 12 });
-      say(ctx, 'receives', 24, 48, { colour: ink(0.55), size: 12 });
+      put('what', 24, 30, { colour: ink(0.55), size: 12 });
+      put('attention gets', 24, 48, { colour: ink(0.55), size: 12 });
     }
     toks.forEach((t, i) => {
-      const cx = 172 + i * 160, q = qShown[t.key] ?? t.q;
+      const cx = 200 + i * 160, q = qShown[t.key] ?? t.q;
       const pe = peAt(q);
-      if (!compact) say(ctx, `position ${t.q}`, cx, 8, { colour: ink(0.4), size: 10.5, align: 'center' });
+      if (!compact) put(`place ${t.q}`, cx, 6, { colour: ink(0.45), size: 10.5, align: 'center' });
       token(ctx, VOCAB[t.j].w, VOCAB[t.j].v.map((x, k) => x + peD * pe[k]), cx, 15, { ...o, colour: wordCol(t.j) });
     });
     ctx.strokeStyle = ink(0.08);
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(24, TOP - 4);
-    ctx.lineTo(W - 24, TOP - 4);
+    ctx.moveTo(24, 72);
+    ctx.lineTo(W - 24, 72);
     ctx.stroke();
   }
 
@@ -437,8 +1134,7 @@ import Try from '../../../components/sim/Try.astro';
       const q = qShown[t.key] ?? t.q;
       qShown[t.key] = Math.abs(t.q - q) < 0.01 ? t.q : q + (t.q - q) * Math.min(1, dt * 2.5);
     }
-
-    // faint axes: this is an embedding space
+    // faint axes: this is a space of lists of numbers
     const O = wproj([0, 0, 0]);
     for (const ax of [[2.9, 0, 0], [0, 2.3, 0], [0, 0, 2.3]] as V3[]) {
       const a = wproj(ax), b = wproj(ax.map((x) => -x) as V3);
@@ -457,7 +1153,6 @@ import Try from '../../../components/sim/Try.astro';
     const order = VOCAB.map((_, j) => j).sort((a, b) => wproj(VOCAB[a].at).z - wproj(VOCAB[b].at).z);
     for (const j of order) {
       const c = VOCAB[j].at, col = wordCol(j), cc = wproj(c);
-      // its donut: every place PE can put this word
       if (peD > 0.02) {
         const path = new Path2D();
         for (let m = 0; m < 14; m++) {
@@ -479,7 +1174,7 @@ import Try from '../../../components/sim/Try.astro';
         ctx.strokeStyle = withAlpha(col, 0.13 * peD);
         ctx.lineWidth = 1;
         ctx.stroke(path);
-        // the coil of positions 0, 1, 2, ... on it
+        // the coil of places 0, 1, 2, ... on it
         ctx.strokeStyle = withAlpha(col, 0.55 * peD);
         ctx.lineWidth = 1.4;
         ctx.beginPath();
@@ -494,7 +1189,7 @@ import Try from '../../../components/sim/Try.astro';
           ctx.beginPath();
           ctx.arc(p.x, p.y, 2, 0, TAU);
           ctx.fill();
-          if (peD > 0.6) say(ctx, String(q), p.x + 6, p.y - 5, { colour: withAlpha(col, 0.85), size: cz(11), weight: 600, halo: inv(0.7) });
+          if (peD > 0.6 && !compact) put(String(q), p.x + 6, p.y - 5, { colour: withAlpha(col, 0.85), size: cz(11), weight: 600, halo: inv(0.7) });
         }
       }
       // the word itself, at the centre of its donut
@@ -505,9 +1200,8 @@ import Try from '../../../components/sim/Try.astro';
       ctx.arc(cc.x, cc.y, 5, 0, TAU);
       ctx.fill();
       ctx.stroke();
-      say(ctx, VOCAB[j].w, cc.x, cc.y + 22, { colour: col, size: 15, weight: 700, align: 'center', halo: inv(0.85) });
-
-      // its tokens: word + PE(position), a hand from the centre to the spot
+      put(VOCAB[j].w, cc.x, cc.y + 22, { colour: col, size: 15, weight: 700, align: 'center', halo: inv(0.85) });
+      // the word at each of its places: a hand from the centre to the spot
       const mine = toks.filter((t) => t.j === j);
       for (const t of mine) {
         const p = wproj(onMini(c, qShown[t.key], peD));
@@ -521,431 +1215,250 @@ import Try from '../../../components/sim/Try.astro';
         ctx.lineCap = 'butt';
         ctx.drawImage(...dot(col, 7, p.x, p.y));
       }
-      // badges: the positions of its tokens, or "0 = 3" when they coincide
       if (mine.length === 2 && peD < 0.12) {
-        say(ctx, `the ${mine[0].q} = the ${mine[1].q}`, cc.x + 14, cc.y - 12, { colour: light ? '#dc2626' : '#f9736a', size: 13, weight: 700, halo: inv(0.85) });
+        put(`the ${mine[0].q} = the ${mine[1].q}`, cc.x + 14, cc.y - 12, { colour: light ? '#dc2626' : '#f9736a', size: 13, weight: 700, halo: inv(0.85) });
       } else {
         for (const t of mine) {
           const p = wproj(onMini(c, qShown[t.key], peD));
           const dx = p.x - cc.x, dy = p.y - cc.y, l = Math.hypot(dx, dy) || 1;
           const ux = l > 4 ? dx / l : 0.7, uy = l > 4 ? dy / l : -0.7;
-          say(ctx, `${VOCAB[j].w} ${t.q}`, p.x + ux * 20, p.y + uy * 18 + 4, {
+          put(`${VOCAB[j].w} ${t.q}`, p.x + ux * 20, p.y + uy * 18 + 4, {
             colour: ink(0.95), size: cz(12.5), weight: 700, align: ux < -0.3 ? 'right' : ux > 0.3 ? 'left' : 'center', halo: inv(0.9),
           });
         }
       }
     }
-
-    // a key, for reading the picture
-    const kx = 24;
     const moving = toks.some((t) => Math.abs(qShown[t.key] - t.q) > 0.05);
     viewNote = !S.peOn
-      ? 'No position code: the two "the"s are one point, and both sentences give the same five.'
+      ? 'No place lists: the two “the”s are one point, and both sentences look the same.'
       : moving
-        ? 'dog and man swap places, so they slide along their donuts to their new spots.'
-        : 'The word decides which donut, the position where on it: the two "the"s are apart.';
+        ? '“dog” and “man” swap places, so they slide along their donuts to new spots.'
+        : 'The word decides which donut, the place where on it: the two “the”s are apart.';
     if (compact) return;
-    say(ctx, 'how to read it', kx, 24, { colour: ink(0.5), size: 12 });
+    // a key, for reading the picture
+    const kx = 24;
+    put('how to read it', kx, 104, { colour: ink(0.5), size: 12 });
     const kc = light ? '#475569' : '#cbd5e1';
     ctx.fillStyle = inv(1);
     ctx.strokeStyle = kc;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(kx + 8, 48, 5, 0, TAU);
+    ctx.arc(kx + 8, 128, 5, 0, TAU);
     ctx.fill();
     ctx.stroke();
-    say(ctx, 'a word: where its meaning puts it', kx + 24, 52, { colour: ink(0.7), size: 12 });
+    put('a word: where its meaning puts it', kx + 24, 128, { colour: ink(0.7), size: 12 });
     ctx.strokeStyle = withAlpha(kc, 0.6);
     ctx.beginPath();
-    ctx.ellipse(kx + 8, 76, 9, 4.5, 0, 0, TAU);
+    ctx.ellipse(kx + 8, 152, 9, 4.5, 0, 0, TAU);
     ctx.stroke();
-    say(ctx, 'its donut: everywhere PE can move it', kx + 24, 80, { colour: ink(0.7), size: 12 });
-    ctx.drawImage(...dot(kc, 5.5, kx + 8, 104));
-    say(ctx, 'a token: the word + PE(its position)', kx + 24, 108, { colour: ink(0.7), size: 12 });
+    put('its donut: where a place list can move it', kx + 24, 152, { colour: ink(0.7), size: 12 });
+    ctx.drawImage(...dot(kc, 5.5, kx + 8, 176));
+    put('the word at a place: word + its list', kx + 24, 176, { colour: ink(0.7), size: 12 });
   }
 
-  /** The word, plus its position code, is what attention receives. */
-  function drawBand() {
-    const P = Math.round(S.p), pe = peAt(S.p), sum = WORD.map((x, k) => x + pe[k]);
-    const o = { light, ink, cell: 8, gap: 1.5, scale: 1.2, bg: inv(1) };
-    const y = 12, w = 162;
-    token(ctx, 'dog', WORD, 24 + w / 2, y, o);
-    say(ctx, '+', 24 + w + 17, y + 24, { colour: ink(0.6), size: 20, weight: 600, align: 'center' });
-    token(ctx, `PE(${P})`, pe, 24 + w + 34 + w / 2, y, o);
-    say(ctx, '=', 24 + 2 * w + 51, y + 24, { colour: ink(0.6), size: 20, weight: 600, align: 'center' });
-    token(ctx, `dog at ${P}`, sum, 24 + 2 * w + 68 + w / 2, y, { ...o, focus: true });
-    if (!compact) say(ctx, 'what attention receives', 24 + 3 * w + 92, y + 22, { colour: ink(0.55), size: 12.5 });
-    ctx.strokeStyle = ink(0.08);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(24, TOP - 4);
-    ctx.lineTo(W - 24, TOP - 4);
-    ctx.stroke();
+  // ---------- the equation and the result strip ----------
+  const tex = (v: number, n = 2) => fixed(v, n).replace('−', '-');
+  function panelText(ch: number, info: { added?: boolean; reveal?: number }) {
+    const P = Math.round(cur.p), k = Math.round(cur.k), s = sim(k);
+    const rule: (string | [string, string])[] = [
+      '\\mathrm{PE}_p = \\big(\\sin p\\,\\omega_i,\\ \\cos p\\,\\omega_i\\big),\\ \\ \\omega_i = B^{-2i/d}',
+      '\\quad\\Rightarrow\\quad \\mathrm{PE}_p\\cdot\\mathrm{PE}_{p+',
+      ['k', PINK],
+      '} = \\textstyle\\sum_i \\cos(',
+      ['k', PINK],
+      '\\,\\omega_i)',
+    ];
+    const alike = [
+      `\\tfrac{1}{8}\\textstyle\\sum_i \\cos(\\textcolor{${PINK}}{${k}}\\,\\omega_i) = \\textcolor{${simC()}}{${tex(s, 3)}}`,
+      `\\quad\\text{for } p = ${P}\\text{ and for every other } p`,
+    ];
+    let live: (string | [string, string])[] = alike;
+    if (ch === 0) live = ['x_p = \\text{word} + \\mathrm{PE}_p', '\\quad\\text{for every word, at its place } p = 0, 1, 2'];
+    else if (ch === 1) {
+      const a = P * omega(ONE);
+      live = [`\\big(\\sin ${P}\\,\\omega_1,\\ \\cos ${P}\\,\\omega_1\\big) = (${tex(Math.sin(a))},\\ ${tex(Math.cos(a))})`, '\\quad\\text{: up and across for one clock}'];
+    } else if (ch === 2)
+      live = [`p = ${P}:\\ \\ ${TRIO.map((i) => `${P}\\,\\omega_${i}`).join(',\\ ')} = ${TRIO.map((i) => `${Math.round(((deg(P * omega(i)) % 360) + 360) % 360)}^\\circ`).join(',\\ ')}`, '\\quad\\text{(each angle round the dial)}'];
+    setEq({ rule, live });
+
+    let r: { value: string; status: string; note: string; colour?: string };
+    if (ch === 0)
+      r = info.added
+        ? { value: '0, 1, 2', status: 'each word + the list for its place', note: 'Swap two words and the lists that go up change too.' }
+        : { value: '0, 1, 2', status: 'each word on its own', note: 'Swap two words and the same three lists go up.' };
+    else if (ch === 1)
+      r = { value: String(P), status: `hand turned ${Math.round(deg(P * omega(ONE)))}°`, note: `One hand comes back round every ${fmtPeriod(period(ONE))} places, so it repeats.` };
+    else if (ch === 2)
+      r = { value: String(P), status: `hands at ${TRIO.map((i) => Math.round(((deg(P * omega(i)) % 360) + 360) % 360) + '°').join(', ')}`, note: 'Read together, the three hands give each place its own set.' };
+    else if (ch === 3)
+      r = { value: `${P} and ${P + k}`, status: `alike: ${fixed(s, 2)}`, note: s > 0.9 ? 'Close neighbours: their hands nearly match.' : 'Farther apart: the hands no longer match.', colour: simC() };
+    else if (ch === 4)
+      r = { value: `${P} → ${P + k}`, status: `alike: ${fixed(s, 2)}, from every start`, note: 'Each hand turns by the same angle wherever you start.', colour: simC() };
+    else if (S.view === 'words')
+      r = { value: '0 and 3', status: S.peOn ? 'the two “the”s: apart' : 'the two “the”s: one point', note: viewNote, colour: S.peOn ? simC() : light ? '#dc2626' : '#f9736a' };
+    else {
+      const echo = k > 1 && s > sim(k - 1) && s > sim(k + 1);
+      r = {
+        value: `${P} and ${P + k}`, colour: simC(), status: `alike: ${fixed(s, 3)}`,
+        note: S.view === 'donut' ? viewNote
+          : k === 0 ? 'A place always matches itself. Move the steps ahead to compare.'
+            : s > 0.9 ? 'Close neighbours: only the fastest hands have moved apart.'
+              : echo ? 'An echo: the fast hands came round, but the slow ones keep it apart.'
+                : 'The slower hands differ too. The number stays put as the place moves.',
+      };
+    }
+    setResult(r);
   }
 
-  const fmtPeriod = (v: number) =>
-    v < 100 ? v.toFixed(1) : v < 1e4 ? String(Math.round(v)) : v < 1e6 ? `${Math.round(v / 1000)}k` : v.toExponential(0);
-
-  // ---------- drawing ----------
-  function drawSimilarity() {
-    const P = S.p;
-    say(ctx, compact ? 'how alike' : 'how much every position looks like p', WX0, 30, { colour: ink(0.6), size: cz(12.5), weight: 600 });
-    if (!compact) say(ctx, '1 = identical to p', WX1, 30, { colour: ink(0.38), size: 11.5, align: 'right' });
-
-    ctx.strokeStyle = ink(0.1);
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 4]);
-    ctx.beginPath();
-    ctx.moveTo(WX0, SB);
-    ctx.lineTo(WX1, SB);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // the curve, sampled finer than the positions
-    ctx.beginPath();
-    const steps = N * 3;
-    for (let j = 0; j <= steps; j++) {
-      const q = (j / steps) * N - 0.5;
-      const x = xq(q), y = ys(sim(q - P));
-      j ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-    }
-    ctx.save();
-    ctx.lineTo(xq(N - 0.5), SB);
-    ctx.lineTo(xq(-0.5), SB);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(0, ys(1), 0, SB);
-    g.addColorStop(0, withAlpha(simC(), light ? 0.3 : 0.32));
-    g.addColorStop(1, withAlpha(simC(), 0));
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.restore();
-    ctx.beginPath();
-    for (let j = 0; j <= steps; j++) {
-      const q = (j / steps) * N - 0.5;
-      const x = xq(q), y = ys(sim(q - P));
-      j ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-    }
-    if (!light) {
-      ctx.strokeStyle = withAlpha(simC(), 0.18);
-      ctx.lineWidth = 6;
-      ctx.stroke();
-    }
-    ctx.strokeStyle = simC();
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // one pill per position, lit by how alike it is
-    const pi = Math.round(P), gi = Math.round(P + S.k);
-    for (let q = 0; q < N; q++) {
-      const s = Math.max(0, sim(q - P));
-      const x = WX0 + q * CELL + 0.8, w = CELL - 1.6;
-      ctx.fillStyle = q === pi ? ink(0.95) : q === gi && S.k > 0 ? PINK : withAlpha(simC(), 0.07 + 0.85 * s * s);
-      ctx.beginPath();
-      ctx.roundRect(x, PILL_Y, w, PILL_H, 2);
-      ctx.fill();
-    }
-    for (let q = 0; q < N; q += compact ? 64 : 16)
-      say(ctx, String(q), xq(q), PILL_Y + PILL_H + 13, { colour: ink(0.4), size: cz(10.5), align: 'center' });
-    say(ctx, String(N - 1), xq(N - 1), PILL_Y + PILL_H + 13, { colour: ink(0.4), size: cz(10.5), align: 'center' });
-
-    // the peak at p, and the value at p + k where the reader can see it
-    if (S.k > 0 && P + S.k <= N - 0.5) {
-      const x = xq(P + S.k), y = ys(sim(S.k));
-      ctx.drawImage(...dot(PINK, 4.5, x, y));
-      const right = x < WX1 - 70;
-      say(ctx, fixed(sim(S.k), 2), x + (right ? 10 : -10), y - 10, {
-        colour: PINK, size: 13, weight: 700, align: right ? 'left' : 'right', halo: inv(0.85),
-      });
-    }
+  // ---------- controls ----------
+  const toBase = (v: number) => Math.round(10 ** (v / 10));
+  /** How many times slower each next clock turns: B^(2/d). */
+  const ratioOf = (v: number) => `${Math.pow(toBase(v), 2 / D).toFixed(2)}×`;
+  /** The reader takes over from where the tour was. */
+  function adopt() {
+    if (S.mine) return;
+    S.p = Math.round(cur.p);
+    S.k = Math.round(cur.k);
+    S.mine = true;
+  }
+  /** A control this chapter cannot show takes the reader to “Try it”, state and all. */
+  function mine(id: string) {
+    adopt();
+    const ch = st.chapter();
+    if (ch === LAST || REL[ch]?.includes(id)) return;
+    keep = true;
+    st.go(LAST);
+  }
+  const setPos = slider('pos', (v) => { mine('pos'); S.p = v; });
+  const setOff = slider('off', (v) => { mine('off'); S.k = v; });
+  const setBase = slider('base', (v) => { mine('base'); S.base = toBase(v); }, ratioOf);
+  const viewSeg = segmented('view', (v) => { mine('view'); showView(v as typeof S.view); });
+  const pairSeg = segmented('pair', (v) => { S.pair = v; });
+  const sentSeg = segmented('sent', (v) => { S.sent = v; });
+  const setPeOn = check('peon', (on) => { S.peOn = on; });
+  function showView(v: typeof S.view) {
+    S.view = v;
+    viewSeg.select(v);
+    // nothing is taken out of the page, so a change of view moves nothing:
+    // the controls that do not apply are dimmed, the 3D views' own share a slot
+    document.getElementById('pairwrap')?.classList.toggle('off', v !== 'donut');
+    document.getElementById('wordswrap')?.classList.toggle('off', v !== 'words');
+    for (const id of ['pos', 'off', 'base']) document.getElementById(id)?.closest('.control')?.classList.toggle('dim', v === 'words');
+  }
+  function resetControls() {
+    S.base = 100;
+    setBase(20);
+    S.pair = 'mixed';
+    pairSeg.select('mixed');
+    S.sent = 'a';
+    sentSeg.select('a');
+    S.peOn = true;
+    setPeOn(true);
+    S.dir = 1;
+    showView('clocks');
   }
 
-  /** drawImage arguments for a glowing dot centred on (x, y). */
-  function dot(colour: string, r: number, x: number, y: number): [HTMLCanvasElement, number, number, number, number] {
-    const img = glow(colour, r, light);
-    const s = img.width / 2;
-    return [img, x - s / 2, y - s / 2, s, s];
-  }
-
-  /** Angle in maths orientation (counter-clockwise, y up) to a point on a circle. */
-  const onCircle = (cx: number, cy: number, r: number, a: number) => [cx + r * Math.cos(a), cy - r * Math.sin(a)];
-
-  function drawClocks(speed: number) {
-    if (!compact) say(ctx, 'each hand\'s height, at every position', WX0, RY0 - 12, { colour: ink(0.45), size: 11 });
-
-    const P = S.p, k = S.k;
-    const ghost = P + k <= N - 0.5 && k > 0;
-    for (let i = 0; i < PAIRS; i++) {
-      const cy = rowY(i), w = omega(i), col = rowColour(i);
-      const a = P * w, ag = (P + k) * w;
-
-      // period on the left
-      say(ctx, fmtPeriod(period(i)), 82, compact ? cy : cy - 6, { colour: col, size: cz(13), weight: 700, align: 'right' });
-      if (!compact) say(ctx, 'steps', 82, cy + 10, { colour: ink(0.4), size: 10.5, align: 'right' });
-
-      // the wave: the hand's height, position by position
-      ctx.strokeStyle = ink(0.06);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(WX0, cy);
-      ctx.lineTo(WX1, cy);
-      ctx.stroke();
-      ctx.beginPath();
-      for (let x = WX0; x <= WX1; x += 1.5) {
-        const q = (x - WX0) / CELL - 0.5;
-        const y = cy - R * Math.sin(q * w);
-        x === WX0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-      }
-      if (!light) {
-        ctx.strokeStyle = withAlpha(col, 0.13);
-        ctx.lineWidth = 6;
-        ctx.stroke();
-      }
-      ctx.strokeStyle = withAlpha(col, 0.9);
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      // the shadow line from the hand tip to its point on the wave
-      const [tx, ty] = onCircle(CX, cy, R, a);
-      const wx = xq(P), wy = cy - R * Math.sin(a);
-      ctx.strokeStyle = ink(0.16);
-      ctx.setLineDash([2, 4]);
-      ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.lineTo(wx, wy);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // the dial
-      ctx.fillStyle = ink(0.035);
-      ctx.strokeStyle = ink(0.2);
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(CX, cy, R + 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = ink(0.18);
-      for (let h = 0; h < 12; h++) {
-        const [x1, y1] = onCircle(CX, cy, R, (h / 12) * Math.PI * 2);
-        const [x2, y2] = onCircle(CX, cy, R - 3, (h / 12) * Math.PI * 2);
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-      }
-
-      // a comet trail behind a turning hand
-      const span = Math.min(2.6, Math.abs(speed * w) * 0.3);
-      if (span > 0.02) {
-        const back = -Math.sign(speed);
-        const n = 14;
-        for (let j = 0; j < n; j++) {
-          const a0 = a + back * span * (j / n), a1 = a + back * span * ((j + 1) / n);
-          ctx.fillStyle = withAlpha(col, 0.32 * (1 - j / n));
-          ctx.beginPath();
-          ctx.moveTo(CX, cy);
-          ctx.arc(CX, cy, R - 1, -a0, -a1, a1 > a0);
-          ctx.closePath();
-          ctx.fill();
+  const st = story({
+    chapters,
+    enter(i) {
+      if (i === LAST) {
+        if (!keep) {
+          resetControls();
+          S.p = 0;
+          S.k = 3;
         }
+        keep = false;
+        S.mine = true;
+      } else {
+        S.mine = false;
+        resetControls();
       }
-
-      // the pink hand k steps ahead, and the arc it is turned by
-      if (k > 0) {
-        let turn = (k * w) % (2 * Math.PI);
-        ctx.strokeStyle = withAlpha(PINK, 0.85);
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(CX, cy, R * 0.5, -a, -(a + turn), true);
-        ctx.stroke();
-        const [gx, gy] = onCircle(CX, cy, R - 2, ag);
-        ctx.strokeStyle = withAlpha(PINK, ghost ? 0.9 : 0.4);
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(CX, cy);
-        ctx.lineTo(gx, gy);
-        ctx.stroke();
-      }
-
-      // the hand itself
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 2.6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(CX, cy);
-      ctx.lineTo(tx, ty);
-      ctx.stroke();
-      ctx.lineCap = 'butt';
-      ctx.drawImage(...dot(col, 3.2, tx, ty));
-      ctx.fillStyle = ink(0.9);
-      ctx.beginPath();
-      ctx.arc(CX, cy, 2, 0, Math.PI * 2);
-      ctx.fill();
-
-      // the two numbers this clock adds to the vector
-      for (const [k2, v] of [[0, Math.sin(a)], [1, Math.cos(a)]] as [number, number][])
-        strip(ctx, [v], CELLX + k2 * 19, cy - 7.5, { light, ink, cell: 15, scale: 1, more: false });
-
-      // where p and p + k sit on the wave
-      if (ghost) ctx.drawImage(...dot(PINK, 3.4, xq(P + k), cy - R * Math.sin(ag)));
-      ctx.drawImage(...dot(col, 4.2, wx, wy));
-    }
-  }
-
-  function drawCursors() {
-    const top = 44, bottom = rowY(PAIRS - 1) + R + 6;
-    ctx.strokeStyle = ink(light ? 0.4 : 0.32);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(xq(S.p), top);
-    ctx.lineTo(xq(S.p), bottom);
-    ctx.stroke();
-    if (S.k > 0 && S.p + S.k <= N - 0.5) {
-      ctx.strokeStyle = withAlpha(PINK, 0.55);
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(xq(S.p + S.k), top);
-      ctx.lineTo(xq(S.p + S.k), bottom);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
-
-  function drawCorner() {
-    const P = Math.round(S.p);
-    if (!compact) say(ctx, 'position', 24, 46, { colour: ink(0.5), size: 12 });
-    say(ctx, `p = ${P}`, 24, 76, { colour: ink(0.95), size: 28, weight: 700 });
-    if (compact) return;
-    if (S.k > 0) {
-      say(ctx, `p + k = ${P + S.k}`, 24, 110, { colour: PINK, size: 14, weight: 650 });
-      say(ctx, `alike: ${fixed(sim(S.k), 2)}`, 24, 134, { colour: simC(), size: 13, weight: 600 });
-    } else {
-      say(ctx, 'k = 0', 24, 110, { colour: ink(0.45), size: 13 });
-    }
-  }
-
-  // ---------- numbers ----------
-  let lastKey = '';
-  function panelText() {
-    const P = Math.round(S.p), k = S.k, s = sim(k);
-    const key = `${P}|${k}|${S.base}|${light}|${S.view}|${viewNote}`;
-    if (key === lastKey) return;
-    lastKey = key;
-
-    setEq({
-      rule: [
-        '\\mathrm{PE}_p = \\big(\\sin p\\,\\omega_i,\\ \\cos p\\,\\omega_i\\big),\\ \\ \\omega_i = B^{-2i/d}',
-        '\\quad\\Rightarrow\\quad \\mathrm{PE}_p\\cdot\\mathrm{PE}_{p+',
-        ['k', PINK],
-        '} = \\textstyle\\sum_i \\cos(',
-        ['k', PINK],
-        '\\,\\omega_i)',
-      ],
-      live: [
-        `\\tfrac{1}{8}\\textstyle\\sum_i \\cos(\\textcolor{${PINK}}{${k}}\\,\\omega_i) = \\textcolor{${simC()}}{${fixed(s, 3).replace('−', '-')}}`,
-        `\\quad\\text{for } p = ${P}\\text{ and for every other } p`,
-      ],
-    });
-
-    const echo = k > 1 && s > sim(k - 1) && s > sim(k + 1);
-    if (S.view === 'words') {
-      // the sentence view has no p or k: its result is whether the two "the"s are told apart
-      setResult({
-        value: S.peOn ? 'apart' : 'one point',
-        colour: S.peOn ? simC() : light ? '#dc2626' : '#f9736a',
-        status: 'the two "the"s, at positions 0 and 3',
-        note: viewNote,
-      });
-      return;
-    }
-    setResult({
-      value: fixed(s, 3),
-      colour: simC(),
-      status: k === 0 ? 'p against itself' : `k = ${k} · the same number from every p`,
-      note:
-        S.view === 'donut'
-          ? viewNote
-          : k === 0
-            ? 'A position always matches itself perfectly. Move k to look k steps ahead.'
-            : s > 0.9
-              ? 'Close neighbours: only the fastest hands have moved apart.'
-              : echo
-                ? 'An echo: the fast hands have come round, but the slow ones keep it from matching.'
-                : 'The slower hands differ too. The number stays put while p runs.',
-    });
-  }
+    },
+    relevant: (i) => REL[i],
+    frame,
+  });
 
   // ---------- loop ----------
-  const tp = transport({});
-  const setPos = slider('pos', (v) => { S.p = v; tp.setRunning(false); });
-  const setOff = slider('off', (v) => { S.k = v; });
-  const toBase = (v: number) => Math.round(10 ** (v / 10));
-  const setBase = slider('base', (v) => { S.base = toBase(v); }, (v) => String(toBase(v)));
-
-  let last = 0, shownPos = -1;
-  function loop(now: number) {
-    const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
-    last = now;
+  let shownP = -1, shownK = -1;
+  function frame(ch: number, t: number, dt: number, live: number) {
+    light = isLight(canvas);
+    compact = isCompact(canvas);
+    const user = ch === LAST || st.manual();
+    if (user) adopt();
+    else if (S.mine) {
+      S.mine = false;
+      resetControls();
+    }
+    // the reader's turn: the place walks back and forth while Run is on
     let speed = 0;
-    if (tp.running()) {
-      // back and forth, so the hands never jump
+    if (ch === LAST && dt > 0 && S.view !== 'words') {
       const end = N - 1 - S.k;
       S.p += S.dir * SPEED * dt;
       if (S.p >= end) { S.p = end; S.dir = -1; }
       if (S.p <= 0) { S.p = 0; S.dir = 1; }
       speed = S.dir * SPEED;
-      const r = Math.round(S.p);
-      if (r !== shownPos) { shownPos = r; setPos(r); }
     }
-    light = isLight(canvas);
-    compact = isCompact(canvas);
+    cur = user ? { p: S.p, k: S.k } : tourAt(ch, t);
+    const rp = Math.round(cur.p), rk = Math.round(cur.k);
+    if (rp !== shownP) { shownP = rp; setPos(rp); }
+    if (rk !== shownK) { shownK = rk; setOff(rk); }
+    const T = user ? 99 : t;
+
     ctx.clearRect(0, 0, W, H);
-    if (S.view === 'clocks') {
-      drawBand();
+    headline(ctx, ink, {
+      index: ch, count: chapters.length, title: chapters[ch].title, body: chapters[ch].body,
+      t: user ? Math.max(t, 2) : t, width: 720, manual: ch !== LAST && st.manual(),
+    });
+    if (ch > 0 && !(compact && ch !== LAST && st.manual())) crumbs();
+    let info: { added?: boolean } = {};
+    if (ch === 0) info = drawWhere(T);
+    else if (ch === 1) drawOne(cur.p, beat(T, 9.4, 10.2));
+    else if (ch === 2) drawThree(cur.p, beat(T, 8.6, 9.4));
+    else if (ch === 3) drawNear(cur.p, cur.k);
+    else if (ch === 4) drawStep(cur.p, cur.k);
+    else {
       ctx.save();
-      ctx.translate(0, TOP);
-      drawCursors();
-      drawSimilarity();
-      drawClocks(speed);
-      drawCorner();
-      ctx.restore();
-    } else if (S.view === 'donut') {
-      drawBand();
-      ctx.save();
-      ctx.translate(0, TOP);
-      drawDonut(dt);
-      drawCorner();
-      ctx.restore();
-    } else {
-      drawTokens();
-      ctx.save();
-      ctx.translate(0, TOP);
-      drawWords(dt);
+      ctx.translate(0, tryTop());
+      if (S.view === 'clocks') {
+        drawCursors();
+        drawSimilarity();
+        drawClocks(speed);
+        drawCorner();
+      } else if (S.view === 'donut') {
+        drawDonut(live);
+        drawCorner();
+      } else {
+        ctx.translate(0, 14);
+        drawTokens();
+        ctx.translate(0, 76);
+        drawWords(live);
+      }
       ctx.restore();
     }
-    panelText();
-    requestAnimationFrame(loop);
+    panelText(ch, info);
   }
 
-  // ---------- dragging on the stage ----------
+  // ---------- dragging on the stage, in "Try it" ----------
   let drag: 'p' | 'k' | null = null;
+  let turning: { x: number; y: number } | null = null;
   const local = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H - TOP };
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H - tryTop() };
   };
   const qAt = (x: number) => Math.max(0, Math.min(N - 1, Math.round((x - WX0) / CELL - 0.5)));
   const nearGhost = (x: number) => S.k > 0 && Math.abs(x - xq(S.p + S.k)) < 10 && Math.abs(x - xq(S.p)) > 5;
-  const inside = (x: number, y: number) => x > WX0 - 8 && x < WX1 + 8 && y > 40 && y < H - TOP - 4;
+  const inside = (x: number, y: number) => x > WX0 - 8 && x < WX1 + 8 && y > 40 && y < H - tryTop() - 4;
   function move(x: number) {
     if (drag === 'p') {
-      S.p = Math.min(qAt(x), N - 1);
+      S.p = qAt(x);
       setPos(S.p);
     } else if (drag === 'k') {
       S.k = Math.max(0, Math.min(KMAX, qAt(x) - Math.round(S.p)));
       setOff(S.k);
     }
   }
-  let turning: { x: number; y: number } | null = null;
   canvas.addEventListener('pointerdown', (e) => {
+    if (st.chapter() !== LAST) return;
     const { x, y } = local(e);
     if (S.view !== 'clocks') {
       if (y < 0) return;
@@ -956,11 +1469,15 @@ import Try from '../../../components/sim/Try.astro';
     if (!inside(x, y)) return;
     drag = nearGhost(x) ? 'k' : 'p';
     S.p = Math.round(S.p);
-    tp.setRunning(false);
+    st.touch();
     canvas.setPointerCapture(e.pointerId);
     move(x);
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (st.chapter() !== LAST) {
+      canvas.style.cursor = '';
+      return;
+    }
     const { x, y } = local(e);
     if (S.view !== 'clocks') {
       if (turning) {
@@ -980,58 +1497,43 @@ import Try from '../../../components/sim/Try.astro';
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
 
-  const hintEl = document.getElementById('scene-hint');
-  const HINTS = {
-    clocks: 'Drag on the stage to move p, or grab the pink line to change k',
-    donut: 'Drag to turn the donut · the sliders move p and k',
-    words: 'Drag to turn · switch the sentence or the position code',
-  };
-  function showView(v: 'clocks' | 'donut' | 'words') {
-    S.view = v;
-    viewSeg.select(v);
-    if (hintEl) hintEl.textContent = HINTS[v];
-    // nothing is taken out of the page, so a change of view moves nothing:
-    // the controls that do not apply are dimmed, the 3D views' own share a slot
-    document.getElementById('pairwrap')?.classList.toggle('off', v !== 'donut');
-    document.getElementById('wordswrap')?.classList.toggle('off', v !== 'words');
-    for (const id of ['pos', 'off', 'base']) document.getElementById(id)?.closest('.control')?.classList.toggle('dim', v === 'words');
-    document.getElementById('run')?.closest('.actions')?.classList.toggle('dim', v === 'words');
-    for (let i = 0; i < 3; i++) document.getElementById(`lg-${i}`)?.classList.toggle('dim', v === 'words');
+  // ---------- show me ----------
+  /** A tour chapter, paused, showing the given place. */
+  function hold(ch: number, o: { p: number; k?: number }) {
+    st.go(ch);
+    st.touch();
+    S.p = o.p;
+    S.k = o.k ?? 3;
+    S.mine = true;
   }
-  const viewSeg = segmented('view', (v) => showView(v as 'clocks' | 'donut' | 'words'));
-  const pairSeg = segmented('pair', (v) => { S.pair = v; });
-  const sentSeg = segmented('sent', (v) => { S.sent = v; });
-  const setPeOn = check('peon', (on) => { S.peOn = on; });
-  showView('clocks');
-
-  // ---------- Try buttons ----------
-  function put(o: { p: number; k: number; base?: number; run: boolean; view?: 'clocks' | 'donut' | 'words'; pair?: string; sent?: string; pe?: boolean }) {
+  /** "Try it", set up as given. */
+  function scene(o: { p: number; k: number; run: boolean; view?: typeof S.view; pair?: string; sent?: string; pe?: boolean }) {
+    keep = true;
+    st.go(LAST);
+    resetControls();
     showView(o.view ?? 'clocks');
-    S.pair = o.pair ?? 'mixed'; pairSeg.select(S.pair);
+    S.pair = o.pair ?? 'mixed';
+    pairSeg.select(S.pair);
     if (o.sent) { S.sent = o.sent; sentSeg.select(o.sent); }
-    S.peOn = o.pe ?? true; setPeOn(S.peOn);
-    const b = o.base ?? 20;
-    S.base = toBase(b); setBase(b);
-    S.k = o.k; setOff(o.k);
-    S.p = o.p; setPos(o.p);
+    S.peOn = o.pe ?? true;
+    setPeOn(S.peOn);
+    S.k = o.k;
+    S.p = o.p;
     S.dir = 1;
-    tp.setRunning(o.run);
+    S.mine = true;
+    st.play(o.run);
   }
   tries({
-    echo: () => put({ p: 30, k: 19, run: false }),
-    glow: () => put({ p: 0, k: 0, run: true }),
-    shift: () => put({ p: 0, k: 8, run: true }),
-    base: () => put({ p: 20, k: 25, base: 13, run: true }),
-    donut: () => put({ p: 0, k: 0, run: true, view: 'donut' }),
-    twist: () => put({ p: 0, k: 12, run: true, view: 'donut' }),
-    pairs: () => put({ p: 0, k: 0, run: true, view: 'donut', pair: 'fast' }),
-    words: () => put({ p: 0, k: 3, run: true, view: 'words', sent: 'a' }),
-    nope: () => put({ p: 0, k: 3, run: true, view: 'words', pe: false }),
-    swap: () => put({ p: 0, k: 3, run: true, view: 'words', sent: S.sent === 'a' ? 'b' : 'a' }),
+    where: () => { st.go(0); st.play(true); },
+    one: () => hold(1, { p: 12, k: 0 }),
+    many: () => hold(2, { p: 12, k: 0 }),
+    near: () => hold(3, { p: 20, k: 1 }),
+    step: () => scene({ p: 0, k: 3, run: true }),
+    donut: () => scene({ p: 0, k: 12, run: true, view: 'donut' }),
+    words: () => scene({ p: 0, k: 3, run: true, view: 'words', sent: 'a' }),
   });
 
-  tp.setRunning(true);
-  requestAnimationFrame(loop);
+  st.start();
 </script>
 
 <style>

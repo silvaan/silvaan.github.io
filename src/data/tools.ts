@@ -540,7 +540,7 @@ export const AREAS: Area[] = [
         slug: 'positional-encoding',
         title: 'Positional Encoding',
         description:
-          'Each position is stamped with a clock of many hands, each turning at its own speed. Neighbours read almost the same time, and stepping k places ahead turns every hand by the same angle, wherever you start.',
+          'Attention gets the words with no order, so each word gets a second list of numbers added: one for its place, read off clocks turning at different speeds. No two places read the same, neighbours read alike, and 3 steps ahead is the same turn from anywhere.',
         href: '/simulations/deep-learning/positional-encoding',
         status: 'live',
       },
@@ -548,7 +548,7 @@ export const AREAS: Area[] = [
         slug: 'attention',
         title: 'Attention',
         description:
-          'Alone, apple sits halfway between a fruit and a phone. Attention lets it weigh the other words and take in a mix of what they carry, so the sentence decides which corner it lands in.',
+          'Alone, apple could be a fruit or a gadget. Apple asks the other words a question, each word gets a score for how well its label fits, and apple takes in what the best fits carry. Query, key and value, one step at a time.',
         href: '/simulations/deep-learning/attention',
         status: 'live',
       },
