@@ -556,7 +556,7 @@ export const AREAS: Area[] = [
         slug: 'ffn-memory',
         title: 'Feed-Forward as Memory',
         description:
-          "A transformer's feed-forward layer is two matrices with a ReLU between them. Read the first one's rows as keys and the second one's columns as values: patterns in the context fire keys, and each fired key adds its value to the next-token guess.",
+          "A transformer's feed-forward layer works like a long list of simple rules: if the text has these words, then raise that next word. Each rule stores one fact, which is why this layer is described as the model's memory. The rules that match add up to the guess.",
         href: '/simulations/deep-learning/ffn-memory',
         status: 'live',
       },

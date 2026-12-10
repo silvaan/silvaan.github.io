@@ -1,20 +1,19 @@
 ---
 import SimLayout from '../../../layouts/SimLayout.astro';
 import Seg from '../../../components/sim/Seg.astro';
-import Slider from '../../../components/sim/Slider.astro';
-import Checks from '../../../components/sim/Checks.astro';
+import Transport from '../../../components/sim/Transport.astro';
 import Result from '../../../components/sim/Result.astro';
 import Caption from '../../../components/sim/Caption.astro';
 import Try from '../../../components/sim/Try.astro';
 import Predict from '../../../components/sim/Predict.astro';
-import { PROMPTS } from '../../../lib/ffn-memory';
+import { SENTENCES } from '../../../lib/ffn-memory';
 ---
 
 <SimLayout
   areaSlug="deep-learning"
   title="Feed-Forward as Memory"
-  description="A transformer's feed-forward layer is two matrices with a ReLU between them. Read the rows of the first as keys and the columns of the second as values, and it becomes a memory: patterns in the context fire keys, and each fired key adds its value to the next-token guess."
-  shortcuts={['fullscreen']}
+  description="A transformer's feed-forward layer works like a long list of simple rules: if the text has these words, then raise that next word. Each rule stores one fact, which is why this layer is described as the model's memory. The rules that match add up to the guess."
+  shortcuts={['run', 'reset', 'fullscreen']}
 >
   <div class="sim">
     <div class="sim-view">
@@ -22,539 +21,957 @@ import { PROMPTS } from '../../../lib/ffn-memory';
         <canvas
           id="ffn"
           width="1000"
-          height="600"
+          height="640"
           role="img"
-          aria-label="Left, the context vector x of a prompt and six keys drawn as arrows, each with the region where it fires. Middle, the six memories: the pattern each key detects, how strongly it fires and the tokens its value pushes up. Right, the next-token probabilities. In the matrices view the same numbers are shown as W_in, the ReLU and W_out."
+          aria-label="A sentence with its next word missing, above six rules. Each rule reads: if the text has certain words, then raise certain next words. The words a rule finds are underlined in its colour. A rule matches when it finds everything it needs, and the words of the matching rules add up to the three likeliest next words."
         ></canvas>
       </div>
-      <Caption hint="Click a prompt dot or drag x · click a memory to switch it off" />
-      <Result label="Next token" />
+      <Caption hint="Pick a sentence · click a rule to remove it, again to put it back · “show the sum” shows how a rule checks the text" />
+      <Result label="Next word" />
     </div>
 
     <div class="sim-panel">
       <Seg
-        id="view"
-        label="View"
+        id="ch"
+        label="Chapter"
+        attr="c"
         options={[
-          { value: 'memory', label: 'As memories' },
-          { value: 'matrix', label: 'As matrices' },
+          { value: '0', label: '1 · Where it sits' },
+          { value: '1', label: '2 · One rule' },
+          { value: '2', label: '3 · Many rules' },
+          { value: '3', label: '4 · Remove one' },
+          { value: '4', label: '5 · Try it' },
         ]}
       />
-      <Seg id="prompt" label="Prompt" options={PROMPTS.map((p) => ({ value: p.id, label: p.text }))} />
-      <Slider id="thr" label="Key threshold" min={0.3} max={0.95} step={0.01} value={0.75} display="0.75" hint={['fires broadly', 'picky']} />
-      <Checks items={[{ id: 'ffnon', label: 'Feed-forward layer on', checked: true }]} />
+      <Transport>
+        <button type="button" class="btn ghost" id="next">Next chapter →</button>
+      </Transport>
+      <Seg id="sentence" label="Sentence" options={SENTENCES.map((s) => ({ value: s.id, label: `${s.text} …` }))} />
+      <Seg
+        id="view"
+        label="Show the layer as"
+        options={[
+          { value: 'notes', label: 'Rules' },
+          { value: 'matrix', label: 'Matrices' },
+        ]}
+      />
     </div>
   </div>
 
   <Fragment slot="observe">
     <li>
-      Pick "The capital of France is". One key points the same way as its context vector, so that memory
-      <b>fires</b>, and its value pushes up "Paris". The other keys point elsewhere and stay at zero. <Try id="france" />
+      To guess the next word, the model first runs <a href="/simulations/deep-learning/attention">attention</a>. It
+      copies over to the last word what it needs from the earlier ones, here “capital” and “France”. Then the
+      feed-forward layer turns that into a guess. <Try id="where" label="Play it" />
     </li>
     <li>
-      The output is a <b>sum of values</b>, each weighted by how strongly its key fired. "The capital of this country
-      is" sits between France and Japan: both of those memories fire a little, and so does a broad one for any capital,
-      so the guess is split between cities. <Try id="blend" />
+      A rule checks the text by counting. “The capital of Japan is” has only one of the two things the France rule
+      needs. It needs both, so it does not match. <Try id="count" />
+    </li>
+    <li>
+      Every rule that matches adds its words, and the totals decide the guess. For France two rules match, so the bar
+      for Paris has both their colours. For “this country” only the general rule matches, and three cities tie.
+      <Try id="add" />
     </li>
     <li>
       <Predict
-        q="Switch off the memory for '…capital of France'. What does the model now say after 'The capital of France is'?"
-        options={['Still Paris, just as sure', 'A capital, but it no longer knows which']}
+        q="Remove the France rule. What does the model now say after “The capital of France is”?"
+        options={['Still Paris, just as sure', 'A capital, but not which one']}
         answer={1}
-        run="ablate"
+        run="tear"
       >
-        Only the broad capital memory is left, and its value favours every capital equally. The fact "Paris" lived in
-        one memory: remove it and the model still knows a city comes next, but not which. <Try id="ablate" />
+        Only the general rule still matches, and it raises every capital by the same amount. The fact “Paris” was
+        stored in that one rule. Each rule stores one fact like this, which is why this layer is described as the
+        model's memory. <Try id="tear" />
       </Predict>
     </li>
     <li>
-      "Hello, how are" matches no key, so every memory stays at zero and the layer adds nothing: the guess is just
-      what reached it from below. The ReLU makes the memory <b>sparse</b>: most memories are silent for any one
-      context. <Try id="nothing" />
+      “Hello, how are” has nothing any rule needs, so no rule matches and the layer adds nothing. For any one sentence
+      most rules do not match. That is how one layer can hold many facts without mixing them up. <Try id="hello" />
     </li>
     <li>
-      Lower the threshold and keys fire for contexts further from them, so more memories blend into each guess; raise
-      it and each memory answers only its own pattern. <Try id="broad" />
-    </li>
-    <li>
-      Switch to the matrices: it is the same computation, <b>W<sub>out</sub> ReLU(W<sub>in</sub> x − b)</b>. Each row
-      of W<sub>in</sub> is a key, each column of W<sub>out</sub> a value, and the ReLU's output says how much each
-      memory fired. Unlike <a href="/simulations/deep-learning/attention">attention</a>, the keys and values are
-      weights fixed in training, not computed from the context, and there is no softmax, so memories add up instead of
-      competing. <Try id="matrices" />
-    </li>
-    <li>
-      A real layer is far bigger: in GPT-2 small x has 768 numbers and each of its 12 layers holds 3,072 of these
-      memories. Studying them, Geva and colleagues (2021) found keys that respond to recognisable patterns in the text
-      so far, and values in the upper layers that raise the tokens likely to follow those patterns. Editing these
-      weights is one way to change a fact a model has learned.
+      Each rule is one hidden unit of the ordinary layer <b>W<sub>out</sub> ReLU(W<sub>in</sub> x − b)</b>. Papers
+      call the “if” part a <b>key</b>: one row of W<sub>in</sub>, with b<sub>i</sub> the amount it needs. They call
+      the “then raise” part a <b>value</b>: one column of W<sub>out</sub>. Unlike in attention, the rules do not
+      compete; their words simply add. GPT-2 small has 3,072 rules in each of its 12 layers, and Geva and colleagues
+      (2021) found keys that respond to recognisable patterns and values that raise the words likely to follow. One
+      simplification: the layer never sees words, only the list of numbers it receives from attention. Underlining
+      words stands in for matching those numbers. <Try id="matrices" />
     </li>
   </Fragment>
 </SimLayout>
 
 <script>
-  import { setupCanvas } from '../../../lib/sim';
+  import { setupCanvas, isCompact, textPx } from '../../../lib/sim';
   import { equation } from '../../../lib/equation';
   import { stageInk, fixed, arrow } from '../../../lib/draw';
-  import { result, tries, el, segmented, slider, check } from '../../../lib/panel';
-  import { say, withAlpha, isLight } from '../../../lib/story';
-  import { cellColour } from '../../../lib/embedding';
-  import { TOKENS, MEMORIES, PROMPTS, keyOf, biasOf, valueOf, promptX, matrices, run } from '../../../lib/ffn-memory';
+  import { result, tries, el, segmented } from '../../../lib/panel';
+  import { story, headline, withAlpha, isLight, ease, beat, lerp } from '../../../lib/story';
+  import { FEATURES, TOKENS, NOTES, SENTENCES, xOf, keyOf, biasOf, valueOf, run } from '../../../lib/ffn-memory';
+  import type { Pass, Sentence } from '../../../lib/ffn-memory';
 
+  // A feed-forward layer told as a wall of notes: where the layer sits in a
+  // transformer, one note that lights for the right sentence, the wall whose
+  // lit notes add up, a note torn off, then the reader's turn.
   const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
-  const NM = MEMORIES.length, NT = TOKENS.length;
+  const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const NN = NOTES.length, LAST = 4;
 
   const canvas = el('ffn') as HTMLCanvasElement;
-  const { ctx, W, H } = setupCanvas(canvas);
-  const { ink, inv } = stageInk(canvas);
+  const { ctx, W } = setupCanvas(canvas);
+  const { ink, inv, bg } = stageInk(canvas);
   const setEq = equation();
   const setResult = result();
   let light = isLight(canvas);
+  /** A phone shows the stage at a third of its size, so it gets its own, sparser picture. */
+  let compact = false;
 
-  const MEM_DARK = ['#7c8cff', '#f472b6', '#fbbf24', '#5eead4', '#60a5fa', '#c084fc'];
-  const MEM_LIGHT = ['#4f5bd5', '#db2777', '#d97706', '#0d9488', '#2563eb', '#9333ea'];
-  const mc = (i: number) => (light ? MEM_LIGHT : MEM_DARK)[i];
+  const NOTE_DARK = ['#7c8cff', '#f472b6', '#fbbf24', '#5eead4', '#60a5fa', '#c084fc'];
+  const NOTE_LIGHT = ['#4f5bd5', '#db2777', '#d97706', '#0d9488', '#2563eb', '#9333ea'];
+  const mc = (i: number) => (light ? NOTE_LIGHT : NOTE_DARK)[i];
   const ACC = () => (light ? '#b45309' : '#fbbf24');
+  const byId = (id: string) => SENTENCES.find((s) => s.id === id) ?? SENTENCES[0];
+  const fIndex = (f: string) => FEATURES.indexOf(f as (typeof FEATURES)[number]);
+  /** Integers as integers, halves with one decimal, and a real minus sign. */
+  const num = (v: number) => (Math.abs(v - Math.round(v)) < 1e-9 ? fixed(v, 0) : fixed(v, 1));
 
+  // ---------- state ----------
   const S = {
-    view: 'memory' as 'memory' | 'matrix',
-    x: promptX(PROMPTS[0]) as [number, number],
-    prompt: PROMPTS[0].id as string | null,
-    t: 0.75,
-    ffn: true,
-    off: new Set<number>(),
+    view: 'notes' as 'notes' | 'matrix',
+    sentence: 'france',
+    /** performance.now() when the sentence was set: the notes read it from then on */
+    since: 0,
+    torn: new Set<number>(),
+    /** when each note was last torn off or put back, for the animation */
+    tornAt: NOTES.map(() => -Infinity),
+    /** the note shown with its sum, or -1 */
+    open: -1,
     hover: -1,
-    hoverPrompt: -1,
+    /** The reader's controls are in charge, not the tour's. */
+    mine: false,
   };
+  type Cur = { id: string; age: number; tornA: number[] };
+  /** What the stage showed last frame, for the reader to take over from. */
+  let cur: Cur = { id: 'france', age: 99, tornA: NOTES.map(() => 0) };
+  let keep = false, shownId = '';
+  type Hit = { kind: 'note' | 'open' | 'close'; i: number; x0: number; y0: number; x1: number; y1: number };
+  let hits: Hit[] = [];
+  /** Where each note's spoken words sit this frame, so they can fly to the blank. */
+  let chips: { i: number; tok: string; x: number; y: number }[] = [];
+  let blankAt = { x: 500, y: 166 };
 
-  // ---------- layout ----------
-  const MAP = { x: 18, y: 84, w: 384, h: 496 };
-  const C = { x: MAP.x + MAP.w / 2, y: MAP.y + MAP.h / 2 + 10 }, R = 150;
-  const toPx = (p: [number, number]) => ({ x: C.x + p[0] * R, y: C.y - p[1] * R });
-  const TAB = { x: 420, y: 112, w: 392, rh: 74 };
-  const OUT = { x: 830, y: 112, rh: 50 };
-  const rowY = (i: number) => TAB.y + i * TAB.rh;
-
-  function mono(px: number, weight = 500) { ctx.font = `${weight} ${px}px ${MONO}`; }
-  function text(s: string, x: number, y: number, px: number, colour: string, align: CanvasTextAlign = 'left', weight = 500) {
-    mono(px, weight);
-    ctx.textAlign = align;
+  // ---------- text ----------
+  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number; halo?: string };
+  /** A logical size that never shows under the readable floor. */
+  const fpx = (size: number) => textPx(canvas, size, compact ? 9.5 : 11, compact ? 3 : 2);
+  const fontOf = (o: TextOpt) => `${o.weight ?? 500} ${fpx(o.size ?? 14)}px ${o.mono ? MONO : SANS}`;
+  function widthOf(s: string, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  /** Draws a label and returns its width. */
+  function put(s: string, x: number, y: number, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    ctx.textAlign = o.align ?? 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = colour;
+    ctx.globalAlpha *= o.alpha ?? 1;
+    if (o.halo) {
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = o.halo;
+      ctx.strokeText(s, x, y);
+    }
+    ctx.fillStyle = o.colour ?? ink(0.85);
     ctx.fillText(s, x, y);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  /** "W" with a lowered "in", centred on x. */
+  function sub(base: string, script: string, x: number, y: number, colour = ink(0.65)) {
+    const o1: TextOpt = { size: 16, weight: 600, colour }, o2: TextOpt = { size: 12, weight: 600, colour };
+    const w1 = widthOf(base, o1), w2 = widthOf(script, o2);
+    put(base, x - (w1 + w2) / 2, y, o1);
+    put(script, x - (w1 + w2) / 2 + w1 + 1, y + fpx(16) * 0.28, o2);
   }
   function rr(x: number, y: number, w: number, h: number, r = 5) {
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
+    ctx.roundRect(x, y, Math.max(0, w), h, r);
   }
 
-  // ---------- the prompt, with the guess in its blank ----------
-  function drawPrompt(pass: ReturnType<typeof run>) {
-    const top = pass.probs.indexOf(Math.max(...pass.probs));
-    const p = PROMPTS.find((q) => q.id === S.prompt);
-    const words = p ? `“${p.text}` : 'your own context vector x  →';
-    mono(17, 600);
-    const tw = ctx.measureText(words + ' ').width, gw = ctx.measureText(TOKENS[top] + (p ? '”' : '')).width;
-    const x0 = W / 2 - (tw + gw) / 2;
-    text(words, x0, 36, 17, ink(0.85), 'left', 600);
-    text(TOKENS[top] + (p ? '”' : ''), x0 + tw, 36, 17, ACC(), 'left', 700);
-    ctx.fillStyle = withAlpha(ACC(), 0.6);
-    ctx.fillRect(x0 + tw, 48, gw - (p ? 8 : 0), 2);
+  // ---------- layout ----------
+  type Geo = {
+    sentY: number; nw: number; nh: number; cols: number; gx: number; gy: number; x0: number; y0: number;
+    solo: { x: number; y: number }; wall: { x0: number; y0: number; x1: number; y1: number };
+    ans: { y: number[]; wordX: number; barX: number; barW: number; bh: number; pctX: number };
+  };
+  const DESK: Geo = {
+    sentY: 156, nw: 300, nh: 114, cols: 3, gx: 322, gy: 124, x0: 28, y0: 198,
+    solo: { x: 350, y: 232 }, wall: { x0: 28, y0: 198, x1: 972, y1: 436 },
+    ans: { y: [500, 540, 580], wordX: 300, barX: 316, barW: 400, bh: 14, pctX: 730 },
+  };
+  const PHONE: Geo = {
+    sentY: 112, nw: 460, nh: 98, cols: 2, gx: 484, gy: 108, x0: 28, y0: 138,
+    solo: { x: 270, y: 196 }, wall: { x0: 28, y0: 138, x1: 972, y1: 452 },
+    ans: { y: [494, 548, 602], wordX: 230, barX: 246, barW: 560, bh: 22, pctX: 822 },
+  };
+  let G = DESK;
+  const slot = (i: number) => ({ x: G.x0 + (i % G.cols) * G.gx, y: G.y0 + Math.floor(i / G.cols) * G.gy });
+
+  // ---------- the tour ----------
+  const chapters = [
+    { dur: 12, title: 'Where this layer sits', body: 'To guess the next word, attention first copies “capital” and “France” over to the last word. Then the feed-forward layer, the part this page is about, turns that into a guess.' },
+    { dur: 13, title: 'One rule', body: 'The layer is a long list of simple rules. This one says: if the text is about a capital and about France, raise the word “Paris”. For other text it does nothing.' },
+    { dur: 17.5, title: 'Many rules at once', body: 'Every rule checks the same text at the same time. Each one that matches adds its words. The word that collects the most becomes the guess.' },
+    { dur: 12.5, title: 'Remove a rule', body: 'Delete the France rule and ask again. The general rule still says a city comes next, but not which one. That fact was stored in one rule.' },
+    { dur: Infinity, title: 'Try it', body: 'Pick a sentence, click a rule to remove it or put it back, or press “show the sum” to see how a rule checks the text.' },
+  ];
+  /** Which sentence each chapter reads, from `at` seconds. `pre`: already read when the chapter starts. */
+  const TOUR: { at: number; id: string; pre?: boolean }[][] = [
+    [{ at: 0, id: 'france', pre: true }],
+    [{ at: 0, id: 'france' }, { at: 5.5, id: 'japan' }, { at: 10, id: 'france' }],
+    [{ at: 0, id: 'france', pre: true }, { at: 6, id: 'country' }, { at: 10.5, id: 'cup' }, { at: 14, id: 'hello' }],
+    [{ at: 0, id: 'france', pre: true }],
+  ];
+  function tourAt(ch: number, t: number): Cur {
+    const keys = TOUR[ch];
+    let k = 0;
+    while (k + 1 < keys.length && t >= keys[k + 1].at) k++;
+    const tornA = NOTES.map(() => 0);
+    if (ch === 3) tornA[0] = beat(t, 2.5, 3.1) - beat(t, 9.5, 10.1);
+    return { id: keys[k].id, age: t - keys[k].at + (keys[k].pre ? 9 : 0), tornA };
+  }
+  /** How far each note is on the wall: one note in chapter 2, the rest joining in chapter 3. */
+  function shownOf(ch: number, T: number) {
+    if (ch === 1) return NOTES.map((_, i) => (i === 0 ? 1 : 0));
+    if (ch === 2) return NOTES.map((_, i) => (i === 0 ? 1 : beat(T, 0.5 + 0.3 * i, 1.1 + 0.3 * i)));
+    return NOTES.map(() => 1);
+  }
+  /** A note reads the sentence: one tick after another, then it lights up. */
+  const tickAt = (k: number) => 0.25 + 0.3 * k;
+  const litAt = (i: number) => 0.25 + 0.3 * NOTES[i].sees.length;
+  /** A torn-off note flies off, and a note put back settles in again. */
+  function tornAmt(i: number, now: number) {
+    const u = ease((now - S.tornAt[i]) / 450);
+    return S.torn.has(i) ? u : 1 - u;
   }
 
-  // ---------- left: the context space with the keys ----------
-  /** The part of the map rectangle where k̂·x ≥ c (in map units), as a polygon. */
-  function region(i: number) {
-    const m = MEMORIES[i], a = (m.angle * Math.PI) / 180, kx = Math.cos(a), ky = Math.sin(a);
-    const c = S.t * m.reach;
-    const corners: [number, number][] = [
-      [MAP.x, MAP.y], [MAP.x + MAP.w, MAP.y], [MAP.x + MAP.w, MAP.y + MAP.h], [MAP.x, MAP.y + MAP.h],
-    ];
-    const side = (p: [number, number]) => (kx * (p[0] - C.x)) / R + (ky * (C.y - p[1])) / R - c;
-    const out: [number, number][] = [];
-    for (let k = 0; k < 4; k++) {
-      const p = corners[k], q = corners[(k + 1) % 4], sp = side(p), sq = side(q);
-      if (sp >= 0) out.push(p);
-      if (sp * sq < 0) {
-        const f = sp / (sp - sq);
-        out.push([p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]);
-      }
-    }
-    return out;
+  // ---------- the breadcrumb: where in the model this is ----------
+  function crumbs() {
+    const items = compact ? ['attention', 'feed-forward', 'next'] : ['words', 'attention', 'feed-forward', 'next word'];
+    const o: TextOpt = { size: 12, colour: ink(0.5) }, oh: TextOpt = { size: 12, weight: 700, colour: ACC() };
+    const sep = '  →  ', pad = compact ? 14 : 8;
+    const ws = items.map((s) => widthOf(s, s === 'feed-forward' ? oh : o) + (s === 'feed-forward' ? 2 * pad : 0));
+    const total = ws.reduce((a, b) => a + b, 0) + widthOf(sep, o) * (items.length - 1);
+    let x = 972 - total;
+    const y = compact ? 34 : 30;
+    items.forEach((s, k) => {
+      if (k) x += put(sep, x, y, o);
+      if (s === 'feed-forward') {
+        const h = fpx(12) + (compact ? 14 : 8);
+        rr(x, y - h / 2, ws[k], h, h / 2);
+        ctx.fillStyle = withAlpha(ACC(), 0.16);
+        ctx.fill();
+        put(s, x + pad, y, oh);
+      } else put(s, x, y, o);
+      x += ws[k];
+    });
   }
 
-  function drawMap(pass: ReturnType<typeof run>) {
-    say(ctx, 'context vector x', MAP.x + 4, MAP.y - 2, { colour: ink(0.7), size: 13, weight: 600 });
-    say(ctx, '2 of its numbers, at the last token', MAP.x + 4, MAP.y + 16, { colour: ink(0.4), size: 11 });
+  // ---------- chapter 1: the transformer block ----------
+  function drawDiagram(s: Sentence, top: string | null, T: number, tour: boolean, t: number) {
+    const N = s.words.length, wo: TextOpt = { size: 16, weight: 600 };
+    const bw = s.words.map((w) => widthOf(w.w, wo) + 24);
+    const sp = Math.min(Math.max(...bw) + (compact ? 22 : 40), (compact ? 900 : 760) / N, 160);
+    const cx = (k: number) => 500 + (k - (N - 1) / 2) * sp;
+    const last = cx(N - 1);
+    const lh = fpx(16) + (compact ? 22 : 16);
+    const Y = { word: 560, b0: 252, b1: 512, band: 452, ffn: 322, next: 196 };
+    const bandH = fpx(14) + (compact ? 22 : 14), ffnH = fpx(14) + (compact ? 22 : 16);
+    const bx0 = cx(0) - sp / 2 - 10, bx1 = last + sp / 2 + 10;
+    const aW = beat(T, 0, 0.6), aC = beat(T, 0.4, 1.4), aB = beat(T, 1.2, 1.8), aA = beat(T, 2, 3.2);
+    const aF = beat(T, 3.4, 4), aN = beat(T, 4.6, 5.2), aS = beat(T, 6, 6.6);
+    const open = tour ? beat(t, 9.4, 11.2) : 0, fade = tour ? 1 - beat(t, 9.4, 10.2) : 1;
+    const ffnW = widthOf('feed-forward', { size: 14, weight: 700 }) + 28;
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(MAP.x, MAP.y + 26, MAP.w, MAP.h - 26);
-    ctx.clip();
-    // where each key fires
-    for (let i = 0; i < NM; i++) {
-      const poly = region(i);
-      if (poly.length < 3) continue;
-      // shaded only where it matters: the memory under the pointer, and those firing now
-      const on = S.hover === i, a = S.off.has(i) ? 0 : on ? 0.2 : pass.fire[i] > 0 ? 0.08 + 0.1 * Math.min(1, pass.fire[i]) : 0;
-      ctx.fillStyle = withAlpha(mc(i), a);
+    ctx.globalAlpha = fade;
+    // the block
+    ctx.globalAlpha = fade * aB;
+    rr(bx0, Y.b0, bx1 - bx0, Y.b1 - Y.b0, 14);
+    ctx.fillStyle = ink(0.025);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.16);
+    ctx.lineWidth = compact ? 2.5 : 1.2;
+    ctx.stroke();
+    put('one block of the model', bx0, Y.b0 - (compact ? 18 : 14), { size: 13, colour: ink(0.5) });
+    // one column per word, rising through it
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = ink(0.22);
+    ctx.lineWidth = compact ? 4 : 2;
+    for (let k = 0; k < N; k++) {
+      const y0 = Y.word - lh / 2, y1 = lerp(y0, Y.b0 + 14, aC);
       ctx.beginPath();
-      poly.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.closePath();
+      ctx.moveTo(cx(k), y0);
+      ctx.lineTo(cx(k), y1);
+      ctx.stroke();
+    }
+    // attention: one band across every column
+    ctx.globalAlpha = fade * aB;
+    rr(bx0 + 10, Y.band - bandH / 2, bx1 - bx0 - 20, bandH, bandH / 2);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = ink(0.07);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.25);
+    ctx.lineWidth = compact ? 2.5 : 1.2;
+    ctx.stroke();
+    put('attention', bx0 + 26, Y.band, { size: 14, weight: 600, colour: ink(0.75) });
+    // what attention pulls into the last column
+    ctx.globalAlpha = fade * aA;
+    const carriers = s.words.map((w, k) => (w.f ? k : -1)).filter((k) => k >= 0 && k !== N - 1);
+    ctx.strokeStyle = ctx.fillStyle = ACC();
+    ctx.lineWidth = compact ? 4 : 2;
+    for (const k of carriers) {
+      const x0 = cx(k), y0 = Y.band - bandH / 2, h = Math.min(compact ? 75 : 100, 30 + 0.2 * (last - x0));
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.bezierCurveTo(x0, y0 - h, last, y0 - h, last, y0 - 2);
+      ctx.stroke();
+      arrow(ctx, last, y0 - 14, last, y0 - 1, compact ? 16 : 9);
+    }
+    // the feed-forward layer of each column; the last one is ours
+    ctx.globalAlpha = fade * aF;
+    for (let k = 0; k < N - 1; k++) {
+      if (compact) break;
+      rr(cx(k) - 22, Y.ffn - 13, 44, 26, 6);
+      ctx.fillStyle = bg();
       ctx.fill();
-      // the threshold line
-      ctx.strokeStyle = withAlpha(mc(i), on ? 0.7 : 0.25);
-      ctx.lineWidth = 1;
-      ctx.setLineDash([3, 4]);
-      const m = MEMORIES[i], a2 = (m.angle * Math.PI) / 180, c = S.t * m.reach;
-      const px = C.x + Math.cos(a2) * c * R, py = C.y - Math.sin(a2) * c * R, dx = -Math.sin(a2) * 600, dy = -Math.cos(a2) * 600;
-      ctx.beginPath();
-      ctx.moveTo(px - dx, py - dy);
-      ctx.lineTo(px + dx, py + dy);
+      ctx.strokeStyle = ink(0.25);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    rr(last - ffnW / 2, Y.ffn - ffnH / 2, ffnW, ffnH, 8);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = withAlpha(ACC(), 0.16);
+    ctx.fill();
+    ctx.strokeStyle = ACC();
+    ctx.lineWidth = compact ? 4 : 2;
+    ctx.stroke();
+    put('feed-forward', last, Y.ffn, { size: 14, weight: 700, align: 'center', colour: ACC() });
+    if (compact) put('you are here', last - ffnW / 2 - 12, Y.ffn, { size: 13, weight: 600, align: 'right', colour: ACC(), halo: inv(0.95) });
+    else put('← you are here', last + ffnW / 2 + 12, Y.ffn, { size: 13, weight: 600, colour: ACC() });
+    // the next word, out of the top of the last column
+    ctx.globalAlpha = fade * aN;
+    const nh = fpx(16) + (compact ? 22 : 16), shown = top ?? '?';
+    const nw = Math.max(widthOf(shown, { size: 16, weight: 700, mono: true }) + 28, compact ? 120 : 70);
+    ctx.strokeStyle = ink(0.22);
+    ctx.lineWidth = compact ? 4 : 2;
+    ctx.beginPath();
+    ctx.moveTo(last, Y.b0 + 14);
+    ctx.lineTo(last, Y.next + nh / 2 + 2);
+    ctx.stroke();
+    rr(last - nw / 2, Y.next - nh / 2, nw, nh, 8);
+    ctx.fillStyle = withAlpha(ACC(), 0.12);
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(ACC(), 0.7);
+    ctx.lineWidth = compact ? 2.5 : 1.4;
+    ctx.stroke();
+    put(shown, last, Y.next, { size: 16, weight: 700, mono: true, align: 'center', colour: ACC() });
+    put('next word', last - nw / 2 - 14, Y.next, { size: 13, align: 'right', colour: ink(0.6) });
+    // the words themselves
+    ctx.globalAlpha = fade * aW;
+    s.words.forEach((w, k) => {
+      const carry = w.f && k !== N - 1 ? aA : 0;
+      rr(cx(k) - bw[k] / 2, Y.word - lh / 2, bw[k], lh, 8);
+      ctx.fillStyle = bg();
+      ctx.fill();
+      ctx.fillStyle = carry ? withAlpha(ACC(), 0.14 * carry) : ink(0.05);
+      ctx.fill();
+      ctx.strokeStyle = carry ? withAlpha(ACC(), 0.3 + 0.6 * carry) : ink(0.25);
+      ctx.lineWidth = compact ? 2.5 : 1.2;
+      ctx.stroke();
+      put(w.w, cx(k), Y.word, { ...wo, align: 'center', colour: ink(0.9) });
+    });
+    ctx.globalAlpha = fade * aS;
+    put('real models repeat this block dozens of times', 500, 614, { size: 14, align: 'center', colour: ink(0.55) });
+    ctx.restore();
+    // the box opens into the wall of notes
+    if (open > 0.001) {
+      const r0 = { x0: last - ffnW / 2, y0: Y.ffn - ffnH / 2, x1: last + ffnW / 2, y1: Y.ffn + ffnH / 2 }, r1 = G.wall;
+      const x0 = lerp(r0.x0, r1.x0, open), y0 = lerp(r0.y0, r1.y0, open), x1 = lerp(r0.x1, r1.x1, open), y1 = lerp(r0.y1, r1.y1, open);
+      rr(x0, y0, x1 - x0, y1 - y0, lerp(8, 14, open));
+      ctx.fillStyle = withAlpha(ACC(), 0.08);
+      ctx.fill();
+      ctx.strokeStyle = ACC();
+      ctx.lineWidth = compact ? 4 : 2;
+      ctx.stroke();
+      put('feed-forward: a list of rules', (x0 + x1) / 2, (y0 + y1) / 2, { size: 16, weight: 700, align: 'center', colour: ACC(), alpha: beat(open, 0.5, 1) });
+    }
+  }
+
+  // ---------- the sentence, with its blank ----------
+  type Under = { i: number; f: string; a: number };
+  function drawSentence(s: Sentence, under: Under[], blank: { word: string; a: number }) {
+    const y = G.sentY;
+    const o: TextOpt = { size: 22, weight: 600, colour: ink(0.88) };
+    const ob: TextOpt = { size: 22, weight: 700, mono: true, colour: ACC() };
+    const sp = widthOf(' ', o), px = fpx(22);
+    const ws = s.words.map((w) => widthOf(w.w, o));
+    const bw = Math.max(widthOf(blank.word || 'Paris', ob), compact ? 120 : 80);
+    const total = ws.reduce((a, b) => a + b, 0) + sp * s.words.length + bw;
+    let x = 500 - total / 2;
+    const at: number[] = [];
+    s.words.forEach((w, k) => {
+      at.push(x);
+      put(w.w, x, y, o);
+      x += ws[k] + sp;
+    });
+    // the blank, and the word the wall puts in it
+    ctx.fillStyle = withAlpha(ACC(), 0.75);
+    ctx.fillRect(x, y + px * 0.62, bw, compact ? 4 : 2);
+    if (blank.word && blank.a > 0.01) put(blank.word, x + bw / 2, y, { ...ob, align: 'center', alpha: blank.a });
+    blankAt = { x: x + bw / 2, y };
+    // each note underlines the words it recognises, in its colour
+    const stack = s.words.map(() => 0), th = compact ? 5 : 2.5, gap = compact ? 9 : 5;
+    for (const u of under) {
+      const k = s.words.findIndex((w) => w.f === u.f);
+      if (k < 0 || u.a <= 0.01) continue;
+      ctx.fillStyle = withAlpha(mc(u.i), u.a);
+      ctx.fillRect(at[k], y + px * 0.62 + stack[k] * gap, ws[k], th);
+      stack[k]++;
+    }
+  }
+
+  // ---------- one note ----------
+  type NoteView = { a: number; ticks: number[]; lit: number; torn: number };
+  function tickBox(x: number, y: number, s: number, a: number, col: string) {
+    rr(x, y, s, s, compact ? 6 : 3);
+    if (a > 0.01) {
+      ctx.fillStyle = withAlpha(col, a);
+      ctx.fill();
+    }
+    ctx.strokeStyle = a > 0.5 ? col : ink(0.35);
+    ctx.lineWidth = compact ? 2.5 : 1.3;
+    ctx.stroke();
+    if (a <= 0.01) return;
+    ctx.strokeStyle = inv(a);
+    ctx.lineWidth = compact ? 4 : 2;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.24, y + s * 0.52);
+    ctx.lineTo(x + s * 0.43, y + s * 0.72);
+    ctx.lineTo(x + s * 0.77, y + s * 0.3);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'miter';
+  }
+  const saysOf = (i: number) =>
+    TOKENS.map((t, j) => [t as string, valueOf(NOTES[i])[j]] as const).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+
+  function drawNote(i: number, px: number, py: number, v: NoteView) {
+    const n = NOTES[i], col = mc(i), w = G.nw, h = G.nh, hot = S.hover === i;
+    if (v.torn > 0.01) {
+      // the gap it leaves
+      ctx.save();
+      ctx.globalAlpha = v.a * v.torn;
+      rr(px, py, w, h, 10);
+      ctx.setLineDash(compact ? [10, 8] : [5, 5]);
+      ctx.strokeStyle = ink(hot ? 0.55 : 0.3);
+      ctx.lineWidth = compact ? 2.5 : 1.2;
       ctx.stroke();
       ctx.setLineDash([]);
-    }
-    // axes and the unit circle
-    ctx.strokeStyle = ink(0.1);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(MAP.x, C.y);
-    ctx.lineTo(MAP.x + MAP.w, C.y);
-    ctx.moveTo(C.x, MAP.y + 26);
-    ctx.lineTo(C.x, MAP.y + MAP.h);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(C.x, C.y, R, 0, Math.PI * 2);
-    ctx.stroke();
-    // the keys
-    for (let i = 0; i < NM; i++) {
-      const k = keyOf(MEMORIES[i]), s = 0.25; // drawn at a quarter of their length
-      const tip = toPx([k[0] * s, k[1] * s]);
-      const dim = S.off.has(i) ? 0.25 : 1;
-      ctx.strokeStyle = withAlpha(mc(i), (S.hover === i ? 1 : 0.8) * dim);
-      ctx.fillStyle = ctx.strokeStyle;
-      ctx.lineWidth = S.hover === i ? 2.5 : 1.8;
-      arrow(ctx, C.x, C.y, tip.x, tip.y, 8);
-      const lx = C.x + (tip.x - C.x) * 1.12, ly = C.y + (tip.y - C.y) * 1.12;
-      text(`k${i + 1}`, lx, ly, 13, withAlpha(mc(i), dim), 'center', 700);
-    }
-    // the prompts
-    PROMPTS.forEach((p, j) => {
-      const q = toPx(promptX(p)), on = S.prompt === p.id;
-      ctx.fillStyle = ink(on ? 0.95 : 0.5);
-      ctx.beginPath();
-      ctx.arc(q.x, q.y, on ? 4 : 3.5, 0, Math.PI * 2);
-      ctx.fill();
-      if (j === S.hoverPrompt && !on) {
-        say(ctx, p.text, q.x + 9, q.y - 12, { colour: ink(0.85), size: 12, halo: inv(0.9) });
+      put('removed', px + w / 2, py + h / 2 - (compact ? 0 : 10), { size: 14, align: 'center', colour: ink(0.5) });
+      if (!compact) put('click to put it back', px + w / 2, py + h / 2 + 14, { size: 12, align: 'center', colour: ink(0.42) });
+      ctx.restore();
+      if (v.torn >= 0.99) {
+        hits.push({ kind: 'note', i, x0: px, y0: py, x1: px + w, y1: py + h });
+        return;
       }
-    });
-    // x itself
-    const xp = toPx(S.x);
-    ctx.strokeStyle = ACC();
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(C.x, C.y);
-    ctx.lineTo(xp.x, xp.y);
-    ctx.stroke();
-    ctx.fillStyle = ACC();
-    ctx.beginPath();
-    ctx.arc(xp.x, xp.y, 7, 0, Math.PI * 2);
+    }
+    const lit = v.lit, dim = 0.6 + 0.4 * lit;
+    ctx.save();
+    ctx.globalAlpha = v.a * (1 - v.torn);
+    ctx.translate(px + w / 2, py + h / 2 - 34 * v.torn);
+    ctx.rotate(-0.07 * v.torn);
+    ctx.translate(-w / 2, -h / 2);
+    rr(0, 0, w, h, 10);
+    ctx.fillStyle = bg();
     ctx.fill();
-    ctx.strokeStyle = inv(0.9);
-    ctx.lineWidth = 2;
+    ctx.fillStyle = ink(0.035);
+    ctx.fill();
+    if (lit > 0.01) {
+      ctx.fillStyle = withAlpha(col, 0.14 * lit);
+      ctx.fill();
+    }
+    ctx.strokeStyle = withAlpha(col, Math.min(1, 0.22 + 0.68 * lit + (hot ? 0.25 : 0)));
+    ctx.lineWidth = (compact ? 2.5 : 1) + (compact ? 2 : 1.2) * lit;
     ctx.stroke();
-    say(ctx, 'x', xp.x + 11, xp.y + 12, { colour: ACC(), size: 15, weight: 700, halo: inv(0.85) });
+    ctx.save();
+    rr(0, 0, w, h, 10);
+    ctx.clip();
+    ctx.fillStyle = withAlpha(col, 0.45 + 0.55 * lit);
+    ctx.fillRect(0, 0, compact ? 9 : 5, h);
     ctx.restore();
-    say(ctx, 'a key fires where x lies past its dashed line', MAP.x + MAP.w / 2, MAP.y + MAP.h + 8, { colour: ink(0.4), size: 11, align: 'center' });
-  }
-
-  // ---------- middle: the memories ----------
-  function chips(i: number, x: number, y: number, maxX: number, dim: number) {
-    const v = valueOf(MEMORIES[i]).map((val, j) => [j, val] as const).filter(([, val]) => val !== 0).sort((a, b) => b[1] - a[1]);
-    let cx = x;
-    for (const [j, val] of v) {
-      const s = `${val > 0 ? '+' : '−'}${TOKENS[j]}`;
-      mono(11.5, 600);
-      const w = ctx.measureText(s).width + 10;
-      if (cx + w > maxX) break;
-      rr(cx, y - 10, w, 20, 10);
-      ctx.fillStyle = withAlpha(val > 0 ? mc(i) : ink(1), (val > 0 ? 0.16 : 0.07) * dim);
-      ctx.fill();
-      text(s, cx + w / 2, y, 11.5, val > 0 ? withAlpha(mc(i), dim) : ink(0.5 * dim), 'center', 600);
-      cx += w + 4;
-    }
-  }
-
-  function drawMemories(pass: ReturnType<typeof run>) {
-    const hy = TAB.y - 22, fx = TAB.x + 276;
-    say(ctx, 'memory: key pattern → value', TAB.x + 8, hy, { colour: ink(0.55), size: 12, weight: 600 });
-    say(ctx, 'fires m', fx, hy, { colour: ink(0.55), size: 12, weight: 600 });
-    const mmax = Math.max(1.2, ...pass.fire);
-    for (let i = 0; i < NM; i++) {
-      const y = rowY(i), mid = y + TAB.rh / 2, off = S.off.has(i), f = pass.fire[i];
-      const dim = off ? 0.35 : f > 0 ? 1 : 0.55;
-      if (S.hover === i || f > 0) {
-        rr(TAB.x, y + 4, TAB.w, TAB.rh - 8, 8);
-        ctx.fillStyle = withAlpha(mc(i), S.hover === i ? 0.12 : 0.06);
+    const count = v.ticks.filter((a) => a > 0.5).length, of = n.sees.length;
+    const says = saysOf(i);
+    if (!compact) {
+      const Y1 = 28, Y2 = 62, Y3 = 94, lab: TextOpt = { size: 12, colour: ink(0.5) };
+      const lw = Math.max(widthOf('if', lab), widthOf('then raise', lab)) + 30;
+      put('if', 20, Y1, lab);
+      let ix = lw;
+      n.sees.forEach((f, k) => {
+        tickBox(ix, Y1 - 7, 14, v.ticks[k], col);
+        ix += 20 + put(f, ix + 20, Y1, { size: 14, weight: 600, colour: ink(0.92 * dim) }) + 14;
+      });
+      put('then raise', 20, Y2, lab);
+      let cx = lw;
+      const ch = fpx(13) + 10;
+      for (const [tok, val] of says) {
+        const strong = val >= 6, o: TextOpt = { size: 13, weight: strong ? 700 : 500 };
+        const cw = widthOf(tok, o) + 14;
+        rr(cx, Y2 - ch / 2, cw, ch, ch / 2);
+        ctx.fillStyle = withAlpha(col, (strong ? 0.26 : 0.12) * (0.55 + 0.45 * lit));
         ctx.fill();
+        put(tok, cx + cw / 2, Y2, { ...o, align: 'center', colour: ink((strong ? 0.95 : 0.72) * dim) });
+        chips.push({ i, tok, x: px + cx + cw / 2, y: py + Y2 });
+        cx += cw + 5;
       }
-      // the key's pattern, and under it the tokens its value pushes
-      text(`${i + 1}`, TAB.x + 14, mid - 13, 13, withAlpha(mc(i), dim), 'center', 700);
-      say(ctx, MEMORIES[i].pattern, TAB.x + 30, mid - 13, { colour: ink(0.9 * dim), size: 13, weight: 600 });
-      chips(i, TAB.x + 30, mid + 14, fx - 12, dim);
-      if (off) {
-        ctx.strokeStyle = ink(0.4);
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(TAB.x + 30, mid - 13);
-        ctx.lineTo(fx - 16, mid - 13);
-        ctx.stroke();
-      }
-      // how strongly it fires: m = ReLU(k·x − b)
-      const bw = TAB.w - (fx - TAB.x) - 10;
-      rr(fx, mid - 17, bw, 8, 4);
-      ctx.fillStyle = ink(0.07);
-      ctx.fill();
-      if (f > 0) {
-        rr(fx, mid - 17, Math.max(4, (bw * f) / mmax), 8, 4);
-        ctx.fillStyle = mc(i);
-        ctx.fill();
-      }
-      text(off ? 'off' : fixed(f, 2), fx, mid + 1, 12.5, f > 0 ? ink(0.95) : ink(0.35), 'left', f > 0 ? 700 : 500);
-      if (!off) say(ctx, `${fixed(pass.match[i], 2)} − ${fixed(biasOf(MEMORIES[i], S.t), 2)}`, fx, mid + 18, { colour: ink(0.4), size: 10.5 });
-    }
-    say(ctx, 'FFN(x) = Σ m · v, added to the guess', TAB.x + TAB.w / 2, rowY(NM) + 14, { colour: ink(0.45), size: 12, align: 'center' });
-  }
-
-  // ---------- right: the next token ----------
-  function drawOutput(pass: ReturnType<typeof run>) {
-    say(ctx, 'next token', OUT.x, TAB.y - 22, { colour: ink(0.55), size: 12, weight: 600 });
-    const top = pass.probs.indexOf(Math.max(...pass.probs));
-    const order = [...TOKENS.keys()];
-    for (const j of order) {
-      const y = OUT.y + j * OUT.rh, mid = y + OUT.rh / 2, p = pass.probs[j], b = pass.baseProbs[j];
-      text(TOKENS[j], OUT.x, mid - 8, 13, j === top ? ACC() : ink(0.8), 'left', j === top ? 700 : 500);
-      const bx = OUT.x, bw = 120;
-      rr(bx, mid + 3, bw, 7, 3.5);
-      ctx.fillStyle = ink(0.06);
-      ctx.fill();
-      rr(bx, mid + 3, Math.max(2, bw * p), 7, 3.5);
-      ctx.fillStyle = j === top ? ACC() : ink(0.55);
-      ctx.fill();
-      // what it would be without the layer
-      ctx.fillStyle = ink(0.6);
-      ctx.fillRect(bx + bw * b - 0.75, mid, 1.5, 13);
-      text(`${Math.round(p * 100)}%`, OUT.x + 160, mid - 8, 12, ink(j === top ? 0.95 : 0.55), 'right', j === top ? 700 : 500);
-    }
-    say(ctx, '| without the layer', OUT.x, OUT.y + NT * OUT.rh + 6, { colour: ink(0.4), size: 11 });
-  }
-
-  // ---------- the same thing as matrices ----------
-  const MX = { win: 452, xcol: 534, bcol: 582, hcol: 640, wout: 700, logit: 880, cw: 36, ch: 34, y0: 150, oy: 108 };
-  function cell(x: number, y: number, w: number, h: number, v: number, scale: number, hi: boolean, alpha = 1, label = true) {
-    rr(x + 2, y + 2, w - 4, h - 4, 4);
-    ctx.fillStyle = ink(0.04);
-    ctx.fill();
-    ctx.fillStyle = cellColour(v, light, scale, alpha);
-    ctx.fill();
-    if (hi) {
-      ctx.strokeStyle = ink(0.85);
-      ctx.lineWidth = 1.5;
+      put(`${count} of ${of} found · ${lit > 0.5 ? 'matches' : 'no match'}`, 16, Y3, { size: 12, weight: 600, colour: lit > 0.5 ? col : ink(0.5) });
+      // the way into the note's arithmetic
+      const ow = widthOf('show the sum', { size: 12 }) + 12, oh = fpx(12) + 9, ox = w - 10 - ow;
+      rr(ox, Y3 - oh / 2, ow, oh, oh / 2);
+      ctx.strokeStyle = ink(hot ? 0.6 : 0.3);
+      ctx.lineWidth = 1;
       ctx.stroke();
-    }
-    if (label) text(v === 0 ? '0' : fixed(v, 1), x + w / 2, y + h / 2, 11, ink(v === 0 ? 0.25 : 0.85 * alpha), 'center', 500);
-  }
-  function drawMatrices(pass: ReturnType<typeof run>) {
-    const { Win, b, Wout } = matrices(S.t);
-    const { cw, ch, y0, oy } = MX;
-    const rowM = (i: number) => y0 + i * ch;
-    const head = (s: string, x: number, y = y0 - 16) => say(ctx, s, x, y, { colour: ink(0.6), size: 12.5, weight: 600, align: 'center' });
-    head('W_in', MX.win + cw);
-    head('x', MX.xcol + cw / 2);
-    head('−b', MX.bcol + cw / 2);
-    head('m', MX.hcol + cw / 2);
-    // W_in: one key per row
-    for (let i = 0; i < NM; i++) {
-      const hi = S.hover === i;
-      text(`k${i + 1}`, MX.win - 8, rowM(i) + ch / 2, 12.5, mc(i), 'right', 700);
-      for (let c = 0; c < 2; c++) cell(MX.win + c * cw, rowM(i), cw, ch, Win[i][c], 4, hi);
-      cell(MX.bcol, rowM(i), cw, ch, -b[i], 4, hi);
-      const f = pass.fire[i];
-      cell(MX.hcol, rowM(i), cw, ch, f, 1.2, hi, S.off.has(i) ? 0.3 : 1);
-      if (S.off.has(i)) text('off', MX.hcol + cw + 6, rowM(i) + ch / 2, 11, ink(0.45));
-    }
-    // x as a column, beside the middle rows
-    const xy = rowM(2);
-    for (let c = 0; c < 2; c++) cell(MX.xcol, xy + c * ch, cw, ch, S.x[c], 1.2, false);
-    text('·', MX.xcol - 9, xy + ch, 18, ink(0.6), 'center', 700);
-    text('−', MX.bcol - 7, xy + ch, 16, ink(0.6), 'center', 700);
-    say(ctx, 'ReLU', MX.hcol - 22, rowM(NM) + 14, { colour: ink(0.5), size: 11, align: 'center' });
-    text('→', MX.hcol - 18, xy + ch, 16, ink(0.6), 'center', 700);
-    // W_out: one value per column, scaled by how much its memory fired
-    const cw2 = 28, ch2 = 34;
-    say(ctx, 'W_out', MX.wout + (NM * cw2) / 2, oy - 62, { colour: ink(0.6), size: 12.5, weight: 600, align: 'center' });
-    for (let i = 0; i < NM; i++) {
-      const x = MX.wout + i * cw2, f = pass.fire[i];
-      text(`v${i + 1}`, x + cw2 / 2, oy - 12, 11.5, mc(i), 'center', 700);
-      const a = S.off.has(i) ? 0.25 : f > 0 ? 1 : 0.35;
-      for (let j = 0; j < NT; j++) cell(x, oy + j * ch2, cw2, ch2, Wout[j][i], 4, S.hover === i, a, false);
-      if (f > 0 && !S.off.has(i)) {
-        ctx.strokeStyle = withAlpha(mc(i), 0.9);
-        ctx.lineWidth = 2;
-        rr(x + 1, oy - 1, cw2 - 2, NT * ch2 + 2, 6);
-        ctx.stroke();
+      put('show the sum', ox + ow / 2, Y3, { size: 12, align: 'center', colour: ink(0.75) });
+      if (v.torn < 0.01) hits.push({ kind: 'open', i, x0: px + ox - 6, y0: py + Y3 - 16, x1: px + w, y1: py + h });
+    } else {
+      const Y1 = 32, Y2 = 70;
+      let ix = 26;
+      n.sees.forEach((f, k) => {
+        tickBox(ix, Y1 - 13, 26, v.ticks[k], col);
+        ix += 36 + put(f, ix + 36, Y1, { size: 14, weight: 600, colour: ink(0.92 * dim) }) + 22;
+      });
+      put(`${count}/${of}`, w - 20, Y1, { size: 13, weight: 700, mono: true, align: 'right', colour: lit > 0.5 ? col : ink(0.55) });
+      let tx = 26 + put('→', 26, Y2, { size: 14, colour: ink(0.5) }) + 16;
+      for (const [tok, val] of says) {
+        const strong = val >= 6;
+        const tw = put(tok, tx, Y2, { size: 14, weight: strong ? 700 : 500, colour: strong ? withAlpha(col, dim) : ink(0.7 * dim) });
+        chips.push({ i, tok, x: px + tx + tw / 2, y: py + Y2 });
+        tx += tw + 20;
       }
+      const ox = w - 40;
+      ctx.beginPath();
+      ctx.arc(ox, Y2, 19, 0, Math.PI * 2);
+      ctx.strokeStyle = ink(0.35);
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = ink(0.75);
+      for (const d of [-8, 0, 8]) {
+        ctx.beginPath();
+        ctx.arc(ox + d, Y2, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (v.torn < 0.01) hits.push({ kind: 'open', i, x0: px + ox - 34, y0: py + Y2 - 30, x1: px + w, y1: py + h });
     }
-    // each column of W_out is scaled by how much its memory fired
-    for (let i = 0; i < NM; i++) {
-      const f = pass.fire[i];
-      if (f <= 0 || S.off.has(i)) continue;
-      text(`×${fixed(f, 2)}`, MX.wout + i * cw2 + cw2 / 2, oy + NT * ch2 + 14, 11, mc(i), 'center', 700);
-    }
-    // the logits it adds
-    say(ctx, 'W_out m', MX.logit + cw / 2, oy - 12, { colour: ink(0.6), size: 12, weight: 600, align: 'center' });
-    const top = pass.probs.indexOf(Math.max(...pass.probs));
-    for (let j = 0; j < NT; j++) {
-      cell(MX.logit, oy + j * ch2, cw, ch2, S.ffn ? pass.ffn[j] : 0, 4, false);
-      text(TOKENS[j], MX.logit + cw + 6, oy + j * ch2 + ch2 / 2, 11.5, j === top ? ACC() : ink(0.7), 'left', j === top ? 700 : 500);
-    }
-    text('=', MX.logit - 10, oy + (NT * ch2) / 2, 16, ink(0.6), 'center', 700);
-    say(ctx, 'row i of W_in is key k_i · column i of W_out is value v_i', 700, H - 34, { colour: ink(0.5), size: 12.5, align: 'center' });
+    ctx.restore();
+    if (v.torn < 0.01 && v.a > 0.5) hits.push({ kind: 'note', i, x0: px, y0: py, x1: px + w, y1: py + h });
   }
 
-  // ---------- text ----------
-  function panelText(pass: ReturnType<typeof run>) {
-    const top = pass.probs.indexOf(Math.max(...pass.probs));
-    const fired = pass.fire.map((f, i) => [i, f] as const).filter(([, f]) => f > 0).sort((a, b) => b[1] - a[1]);
-    setResult({
-      value: `${TOKENS[top]} ${Math.round(pass.probs[top] * 100)}%`,
-      colour: ACC(),
-      status: !S.ffn
-        ? 'feed-forward layer off'
-        : fired.length
-          ? `fired: ${fired.map(([i, f]) => `${i + 1} (${MEMORIES[i].pattern.replace('…', '')}) ${fixed(f, 2)}`).join(' · ')}`
-          : 'no memory fired',
-      note: !S.ffn
-        ? 'Without the layer the guess is only what reached it from below: almost flat.'
-        : fired.length
-          ? 'The layer added the values of the memories whose keys matched, each scaled by how strongly it fired.'
-          : 'No key matches this context, so the layer adds nothing.',
-    });
-    const terms = fired.slice(0, 3).map(([i, f], k) => [`${k ? '+' : ''}${fixed(f, 2)}\\,v_${i + 1}`, mc(i)] as [string, string]);
-    setEq({
-      rule: ['\\mathrm{FFN}(x) = W_{\\text{out}}\\,\\mathrm{ReLU}(W_{\\text{in}}x - b) =', '\\textstyle\\sum_i m_i\\,v_i,', '\\quad m_i = \\mathrm{ReLU}(k_i\\cdot x - b_i)'],
-      live: ['\\mathrm{FFN}(x) =', ...(S.ffn && terms.length ? terms : ['0']), ...(fired.length > 3 ? ['+\\dots'] : [])],
-    });
-  }
-
-  // ---------- loop ----------
-  function frame() {
-    light = isLight(canvas);
-    const pass = run(S.x, S.t, S.off, S.ffn);
-    ctx.clearRect(0, 0, W, H);
-    drawPrompt(pass);
-    drawMap(pass);
-    if (S.view === 'memory') {
-      drawMemories(pass);
-      drawOutput(pass);
-    } else drawMatrices(pass);
-    panelText(pass);
-    requestAnimationFrame(frame);
-  }
-
-  // ---------- input ----------
-  const prompts = segmented('prompt', (id) => choose(id));
-  const views = segmented('view', (v) => { S.view = v as typeof S.view; });
-  const setThr = slider('thr', (v) => { S.t = v; }, (v) => v.toFixed(2));
-  const setFfn = check('ffnon', (on) => { S.ffn = on; });
-
-  function choose(id: string) {
-    const p = PROMPTS.find((q) => q.id === id);
-    if (!p) return;
-    S.prompt = id;
-    S.x = promptX(p);
-    prompts.select(id);
-  }
-
-  let dragging = false;
-  const local = (e: PointerEvent) => {
-    const r = canvas.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
-  };
-  const inMap = (q: { x: number; y: number }) => q.x >= MAP.x && q.x <= MAP.x + MAP.w && q.y >= MAP.y + 26 && q.y <= MAP.y + MAP.h;
-  /** The memory under the pointer: its row, or in the matrices its key row, m cell or value column. */
-  function memoryAt(q: { x: number; y: number }) {
-    if (S.view === 'memory') {
-      if (q.x >= TAB.x && q.x <= TAB.x + TAB.w && q.y >= TAB.y && q.y < rowY(NM)) return Math.floor((q.y - TAB.y) / TAB.rh);
-      return -1;
-    }
-    if (q.x >= MX.win - 30 && q.x <= MX.hcol + MX.cw && q.y >= MX.y0 && q.y < MX.y0 + NM * MX.ch) return Math.floor((q.y - MX.y0) / MX.ch);
-    if (q.x >= MX.wout && q.x < MX.wout + NM * 28 && q.y >= MX.oy - 24 && q.y < MX.oy + NT * 34) return Math.floor((q.x - MX.wout) / 28);
-    return -1;
-  }
-  function promptAt(q: { x: number; y: number }) {
-    let best = -1, bd = 12;
-    PROMPTS.forEach((p, j) => {
-      const s = toPx(promptX(p)), d = Math.hypot(s.x - q.x, s.y - q.y);
-      if (d < bd) { bd = d; best = j; }
-    });
-    return best;
-  }
-  function moveX(q: { x: number; y: number }) {
-    let x = (q.x - C.x) / R, y = (C.y - q.y) / R;
-    const r = Math.hypot(x, y);
-    if (r > 1.6) { x *= 1.6 / r; y *= 1.6 / r; }
-    S.x = [x, y];
-    S.prompt = null;
-    prompts.clear();
-  }
-  canvas.addEventListener('pointerdown', (e) => {
-    const q = local(e);
-    const m = memoryAt(q);
-    if (m >= 0) {
-      if (S.off.has(m)) S.off.delete(m);
-      else S.off.add(m);
+  // ---------- the sum: the three likeliest words ----------
+  function drawAnswers(vis: Pass) {
+    const A = G.ans;
+    const order = TOKENS.map((_, j) => j).filter((j) => vis.logits[j] > 0.05).sort((a, b) => vis.logits[b] - vis.logits[a]).slice(0, 3);
+    if (!compact) put('words raised by the rules that match', A.barX, 466, { size: 13, colour: ink(0.55) });
+    if (!order.length) {
+      put('no rule matches, so nothing is raised', 500, A.y[1], { size: 14, align: 'center', colour: ink(0.5) });
       return;
     }
-    if (!inMap(q)) return;
-    const p = promptAt(q);
-    if (p >= 0) { choose(PROMPTS[p].id); return; }
-    canvas.setPointerCapture(e.pointerId);
-    dragging = true;
-    moveX(q);
+    const scale = A.barW / 7;
+    order.forEach((j, k) => {
+      const y = A.y[k], top = k === 0;
+      put(TOKENS[j], A.wordX, y, { size: 15, mono: true, weight: top ? 700 : 500, align: 'right', colour: top ? ACC() : ink(0.8) });
+      rr(A.barX, y - A.bh / 2, A.barW, A.bh, A.bh / 2);
+      ctx.fillStyle = ink(0.07);
+      ctx.fill();
+      ctx.save();
+      rr(A.barX, y - A.bh / 2, A.barW, A.bh, A.bh / 2);
+      ctx.clip();
+      let x = A.barX;
+      for (let i = 0; i < NN; i++) {
+        const p = vis.push[i][j];
+        if (p <= 0.004) continue;
+        ctx.fillStyle = mc(i);
+        ctx.fillRect(x, y - A.bh / 2, p * scale, A.bh);
+        x += p * scale;
+      }
+      ctx.restore();
+      put(`${Math.round(vis.probs[j] * 100)}%`, A.pctX, y, { size: 13, mono: true, colour: ink(top ? 0.85 : 0.55) });
+    });
+  }
+
+  // ---------- a note opened: its sum ----------
+  function drawOpen(i: number, x: number[], exact: Pass) {
+    const n = NOTES[i], col = mc(i), r = G.wall, k = keyOf(n), b = biasOf(n), dot = exact.dot[i];
+    const torn = S.torn.has(i), res = dot - b, lit = res > 0 && !torn, of = n.sees.length;
+    rr(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, 12);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = withAlpha(col, 0.06);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = compact ? 4 : 2;
+    ctx.stroke();
+    hits.push({ kind: 'close', i, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 });
+    const says = saysOf(i).map(([t]) => t).join(' ');
+    if (!compact) {
+      const y0 = r.y0;
+      const w1 = put(`if the text has ${n.sees.join(' and ')}`, r.x0 + 22, y0 + 28, { size: 15, weight: 700, colour: col });
+      put(`·  then raise ${says.replace(/ /g, ', ')}`, r.x0 + 22 + w1 + 12, y0 + 28, { size: 15, colour: ink(0.65) });
+      put(torn ? 'removed · click to close' : 'click to close', r.x1 - 20, y0 + 28, { size: 12, align: 'right', colour: ink(0.45) });
+      const cx = (f: number) => r.x0 + 262 + f * 112, lx = r.x0 + 180;
+      const rows: [string, number][] = [['in the text?', y0 + 98], ['the rule needs', y0 + 130], ['both', y0 + 162]];
+      FEATURES.forEach((f, j) => put(f, cx(j), y0 + 64, { size: 13, weight: k[j] ? 700 : 500, align: 'center', colour: k[j] ? col : ink(0.5) }));
+      rows.forEach(([lab, y]) => put(lab, lx, y, { size: 13, align: 'right', colour: ink(0.55) }));
+      FEATURES.forEach((_, j) => {
+        const vals = [x[j], k[j], x[j] * k[j]];
+        vals.forEach((v, row) => {
+          const y = rows[row][1], both = row === 2 && v > 0;
+          if (both) {
+            rr(cx(j) - 18, y - 13, 36, 26, 6);
+            ctx.fillStyle = withAlpha(col, 0.25);
+            ctx.fill();
+          }
+          put(num(v), cx(j), y, { size: 16, mono: true, weight: v ? 700 : 400, align: 'center', colour: v ? ink(0.92) : ink(0.3) });
+        });
+      });
+      ctx.fillStyle = ink(0.2);
+      ctx.fillRect(cx(0) - 30, y0 + 146, cx(5) - cx(0) + 60, 1);
+      const things = of === 1 ? 'thing' : 'things';
+      const line = `Found ${num(dot)} of the ${of} ${things} it needs. The rule subtracts ${num(b)}, and ${num(dot)} − ${num(b)} is ${dot - b > 0 ? 'above' : 'below'} zero:`;
+      const verdict = torn ? 'it matches, but it is removed' : res > 0 ? 'it matches' : 'no match';
+      const o: TextOpt = { size: 15, weight: 600 }, gap = 18;
+      const wl = widthOf(line, o), wv = widthOf(verdict, { ...o, weight: 700 });
+      const sx = 500 - (wl + gap + wv) / 2;
+      put(line, sx, y0 + 204, { ...o, mono: false, colour: ink(0.85) });
+      put(verdict, sx + wl + gap, y0 + 204, { ...o, weight: 700, colour: lit ? col : ink(0.55) });
+    } else {
+      const y0 = r.y0;
+      put(`if ${n.sees.join(' and ')}`, r.x0 + 32, y0 + 38, { size: 14, weight: 700, colour: col });
+      // a close cross
+      ctx.strokeStyle = ink(0.6);
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(r.x1 - 56, y0 + 24);
+      ctx.lineTo(r.x1 - 28, y0 + 52);
+      ctx.moveTo(r.x1 - 28, y0 + 24);
+      ctx.lineTo(r.x1 - 56, y0 + 52);
+      ctx.stroke();
+      const fs = n.sees.map(fIndex);
+      const cx = (k2: number) => (fs.length === 1 ? 640 : 560 + k2 * 240);
+      const rows: [string, number][] = [['in text?', y0 + 140], ['needs', y0 + 188], ['both', y0 + 236]];
+      rows.forEach(([lab, y]) => put(lab, r.x0 + 32, y, { size: 14, colour: ink(0.55) }));
+      fs.forEach((j, k2) => {
+        put(FEATURES[j], cx(k2), y0 + 92, { size: 14, weight: 700, align: 'center', colour: col });
+        [x[j], k[j], x[j] * k[j]].forEach((v, row) => put(num(v), cx(k2), rows[row][1], { size: 16, mono: true, weight: 700, align: 'center', colour: v ? ink(0.92) : ink(0.35) }));
+      });
+      const s = `found ${num(dot)} of ${of} · ${num(dot)} − ${num(b)} ${dot - b > 0 ? '>' : '<'} 0 · ${lit ? 'match' : torn ? 'removed' : 'no match'}`;
+      put(s, 500, y0 + 286, { size: 15, weight: 700, align: 'center', colour: lit ? col : ink(0.7) });
+    }
+  }
+
+  // ---------- the same numbers as matrices ----------
+  function cellD(x: number, y: number, w: number, h: number, v: number, col: string, max: number, o: { text?: boolean; a?: number; ring?: string } = {}) {
+    const a = o.a ?? 1;
+    rr(x + 2, y + 2, w - 4, h - 4, compact ? 7 : 4);
+    ctx.fillStyle = ink(0.04 * a);
+    ctx.fill();
+    if (v) {
+      ctx.fillStyle = withAlpha(col, (0.12 + 0.5 * Math.min(1, Math.abs(v) / max)) * a);
+      ctx.fill();
+    }
+    if (o.ring) {
+      ctx.strokeStyle = o.ring;
+      ctx.lineWidth = compact ? 4 : 1.8;
+      ctx.stroke();
+    }
+    if (o.text !== false && !compact) put(num(v), x + w / 2, y + h / 2, { size: 13, mono: true, align: 'center', colour: v ? ink(0.9 * a) : ink(0.28 * a) });
+  }
+  function drawMatrices(x: number[], exact: Pass) {
+    const top = exact.logits.indexOf(Math.max(...exact.logits)), any = exact.logits[top] > 0;
+    if (!compact) {
+      const M = { lab: 118, win: 128, cw: 52, bcol: 454, mcol: 508, wout: 576, ow: 49, y0: 258, rh: 36 };
+      FEATURES.forEach((f, j) => put(f, M.win + j * M.cw + M.cw / 2, 200, { size: 12, align: 'center', colour: ink(0.55) }));
+      TOKENS.forEach((t, j) => put(t, M.wout + j * M.ow + M.ow / 2, j % 2 ? 222 : 200, { size: 12, align: 'center', colour: ink(0.55) }));
+      put('x', M.lab, 230, { size: 15, weight: 700, align: 'right', colour: ACC() });
+      FEATURES.forEach((_, j) => cellD(M.win + j * M.cw, 212, M.cw, 36, x[j], ACC(), 1));
+      put('−b', M.bcol + M.cw / 2, 230, { size: 15, weight: 600, align: 'center', colour: ink(0.65) });
+      put('m', M.mcol + M.cw / 2, 230, { size: 15, weight: 600, align: 'center', colour: ink(0.65) });
+      NOTES.forEach((n, i) => {
+        const y = M.y0 + i * M.rh, torn = S.torn.has(i), a = torn ? 0.3 : 1, k = keyOf(n), col = mc(i);
+        put(n.sees.join('+'), M.lab, y + M.rh / 2, { size: 12, weight: 600, align: 'right', colour: withAlpha(col, a) });
+        k.forEach((v, j) => cellD(M.win + j * M.cw, y, M.cw, M.rh, v, col, 1, { a, ring: v && x[j] ? col : undefined }));
+        cellD(M.bcol, y, M.cw, M.rh, -biasOf(n), ink(1), 3, { a });
+        const m = exact.m[i];
+        cellD(M.mcol, y, M.cw, M.rh, m, col, 0.5, { a, ring: m > 0 ? col : undefined });
+        valueOf(n).forEach((v, j) => cellD(M.wout + j * M.ow, y, M.ow, M.rh, v, col, 8, { a: a * (m > 0 ? 1 : 0.45) }));
+        hits.push({ kind: 'note', i, x0: 28, y0: y, x1: M.wout + TOKENS.length * M.ow, y1: y + M.rh });
+      });
+      const ly = M.y0 + NN * M.rh + 10;
+      put('sum', M.wout - 10, ly + 18, { size: 13, align: 'right', colour: ink(0.6) });
+      exact.logits.forEach((v, j) => cellD(M.wout + j * M.ow, ly, M.ow, 36, v, ACC(), 7, { ring: any && j === top ? ACC() : undefined }));
+      sub('W', 'in', M.win + 3 * M.cw, ly + 18);
+      put("each row: one rule's “if” part", M.win + 3 * M.cw, ly + 44, { size: 12, align: 'center', colour: ink(0.5) });
+      sub('W', 'out', M.wout + 4 * M.ow, ly + 62);
+      put("turned on its side, each row: one rule's “then raise” part", M.wout + 4 * M.ow, ly + 86, { size: 12, align: 'center', colour: ink(0.5) });
+      put('m = max(0, W_in x − b): how far each rule is past what it needs (0: no match)', 28, 604, { size: 12, colour: ink(0.5) });
+      return;
+    }
+    const y0 = 172, rh = 60, wx = 70, cw = 58, mx = 446, ox = 532, ow = 55;
+    sub('W', 'in', wx + 3 * cw, 150);
+    put('m', mx + cw / 2, 150, { size: 16, weight: 600, align: 'center', colour: ink(0.65) });
+    sub('W', 'out', ox + 4 * ow, 150);
+    NOTES.forEach((n, i) => {
+      const y = y0 + i * rh, torn = S.torn.has(i), a = torn ? 0.3 : 1, k = keyOf(n), col = mc(i), m = exact.m[i];
+      ctx.fillStyle = withAlpha(col, a);
+      ctx.fillRect(36, y + 8, 12, rh - 16);
+      k.forEach((v, j) => cellD(wx + j * cw, y, cw, rh, v, col, 1, { a, ring: v && x[j] ? col : undefined }));
+      cellD(mx, y, cw, rh, m, col, 0.5, { a, ring: m > 0 ? col : undefined });
+      valueOf(n).forEach((v, j) => cellD(ox + j * ow, y, ow, rh, v, col, 8, { a: a * (m > 0 ? 1 : 0.4) }));
+      hits.push({ kind: 'note', i, x0: 28, y0: y, x1: 972, y1: y + rh });
+    });
+    exact.logits.forEach((v, j) => cellD(ox + j * ow, y0 + NN * rh + 12, ow, rh, v, ACC(), 7, { ring: any && j === top ? ACC() : undefined }));
+  }
+
+  // ---------- result strip and equation ----------
+  function panelText(ch: number, exact: Pass, focus: number) {
+    const lit = exact.m.map((m, i) => [i, m] as const).filter(([, m]) => m > 0);
+    const top = exact.logits.indexOf(Math.max(...exact.logits));
+    setResult({
+      // a tie names no word: "? 27% each"
+      value: !lit.length ? '—' : exact.logits.filter((v) => Math.abs(v - exact.logits[top]) < 1e-9).length > 1
+        ? `? ${Math.round(exact.probs[top] * 100)}% each`
+        : `${TOKENS[top]} ${Math.round(exact.probs[top] * 100)}%`,
+      colour: ACC(),
+      status: lit.length ? `${lit.length} rule${lit.length > 1 ? 's match' : ' matches'}` : 'no rule matches',
+      note: lit.length ? 'Each rule that matches adds its words. The totals decide the guess.' : 'No rule matches, so the layer raises no word at all.',
+    });
+    let live: (string | [string, string])[];
+    if (focus >= 0) {
+      const n = NOTES[focus];
+      live = [[
+        S.torn.has(focus) && ch === LAST
+          ? `m_{${focus + 1}} = 0\\ \\text{(removed)}`
+          : `m_{${focus + 1}} = \\max(0,\\,${num(exact.dot[focus])} - ${num(biasOf(n))}) = ${num(Math.max(0, exact.dot[focus] - biasOf(n)))}`,
+        mc(focus),
+      ]];
+    } else
+      live = lit.length
+        ? ['\\mathrm{FFN}(x) =', ...lit.map(([i, m], k) => [`${k ? '+' : ''}${num(m)}\\,v_{${i + 1}}`, mc(i)] as [string, string])]
+        : ['\\mathrm{FFN}(x) = 0'];
+    setEq({
+      rule: ['\\mathrm{FFN}(x) = W_{\\text{out}}\\,\\mathrm{ReLU}(W_{\\text{in}}x - b) =', '\\textstyle\\sum_i m_i\\,v_i'],
+      live,
+    });
+  }
+
+  // ---------- controls ----------
+  /** The reader takes over from where the tour was. */
+  function adopt(now = performance.now()) {
+    if (S.mine) return;
+    S.sentence = cur.id;
+    S.since = now - cur.age * 1000;
+    S.torn = new Set(cur.tornA.map((a, i) => (a > 0.5 ? i : -1)).filter((i) => i >= 0));
+    S.tornAt = NOTES.map(() => -Infinity);
+    S.mine = true;
+  }
+  function resetControls() {
+    S.view = 'notes';
+    views.select('notes');
+    S.torn = new Set();
+    S.tornAt = NOTES.map(() => -Infinity);
+    S.open = -1;
+  }
+  /** Things only the full wall can show: carry the state over to Explore. */
+  function toExplore() {
+    if (st.chapter() === LAST) return;
+    adopt();
+    keep = true;
+    st.go(LAST);
+  }
+  function choose(id: string) {
+    adopt();
+    S.sentence = id;
+    S.since = performance.now();
+  }
+  const sentences = segmented('sentence', (id) => choose(id));
+  const views = segmented('view', (v) => {
+    adopt();
+    S.view = v as typeof S.view;
+    S.open = -1;
+    toExplore();
+  });
+
+  const st = story({
+    chapters,
+    enter(i) {
+      if (i === LAST) {
+        if (!keep) {
+          resetControls();
+          S.sentence = 'france';
+          S.since = performance.now() - 9000;
+        }
+        keep = false;
+        S.mine = true;
+      } else {
+        S.mine = false;
+        resetControls();
+      }
+    },
+    relevant: (i) => (i === LAST ? null : ['sentence']),
+    frame,
+  });
+
+  // ---------- loop ----------
+  function frame(ch: number, t: number) {
+    light = isLight(canvas);
+    compact = isCompact(canvas);
+    G = compact ? PHONE : DESK;
+    const now = performance.now();
+    const user = ch === LAST || st.manual();
+    if (user) adopt(now);
+    else if (S.mine) {
+      S.mine = false;
+      resetControls();
+    }
+    cur = user ? { id: S.sentence, age: (now - S.since) / 1000, tornA: NOTES.map((_, i) => tornAmt(i, now)) } : tourAt(ch, t);
+    if (cur.id !== shownId) {
+      shownId = cur.id;
+      sentences.select(cur.id);
+    }
+    const s = byId(cur.id), x = xOf(s), T = user ? 99 : t;
+    const shown = shownOf(ch, T);
+    // the layer as it is, and as it is drawn while the notes read the sentence
+    const exact = run(x, shown.map((a, i) => (a > 0.5 && cur.tornA[i] <= 0.5 ? 1 : 0)));
+    const read = NOTES.map((_, i) => beat(cur.age, litAt(i), litAt(i) + 0.3));
+    const vis = run(x, shown.map((a, i) => a * read[i] * (1 - cur.tornA[i])));
+    hits = [];
+    chips = [];
+    ctx.clearRect(0, 0, W, canvas.height);
+    headline(ctx, ink, {
+      index: ch, count: chapters.length, title: chapters[ch].title, body: chapters[ch].body,
+      t: user ? Math.max(t, 2) : t, width: 680, manual: ch !== LAST && st.manual(),
+    });
+    const top = vis.logits.indexOf(Math.max(...vis.logits));
+    const sure = vis.logits[top] > 0.3 && vis.probs[top] >= 0.45;
+    if (ch === 0) {
+      drawDiagram(s, exact.logits[top] > 0 && exact.probs[top] >= 0.45 ? TOKENS[top] : null, T, !user, t);
+      panelText(ch, exact, -1);
+      return;
+    }
+    // on a phone the "paused" pill takes the breadcrumb's room
+    if (!(compact && ch !== LAST && st.manual())) crumbs();
+    const open = ch === LAST && S.view === 'notes' ? S.open : -1;
+    const matrix = ch === LAST && S.view === 'matrix';
+    // which words each note recognises, as far as it has read
+    const ticks = NOTES.map((n) => n.sees.map((f, k) => (x[fIndex(f)] ? beat(cur.age, tickAt(k), tickAt(k) + 0.15) : 0)));
+    const lit = NOTES.map((_, i) => (exact.dot[i] > biasOf(NOTES[i]) ? read[i] : 0));
+    const under: Under[] = [];
+    NOTES.forEach((n, i) => {
+      if (open >= 0 && open !== i) return;
+      const base = shown[i] * (1 - cur.tornA[i]) * (S.hover >= 0 && S.hover !== i ? 0.25 : 1);
+      n.sees.forEach((f, k) => under.push({ i, f, a: base * ticks[i][k] * (0.35 + 0.65 * lit[i]) }));
+    });
+    const blankWord = vis.logits[top] > 0.3 ? (sure ? TOKENS[top] : '?') : '';
+    drawSentence(s, matrix ? [] : under, { word: blankWord, a: Math.min(1, (vis.logits[top] - 0.3) / 1.2) });
+    if (matrix) drawMatrices(x, exact);
+    else if (open >= 0) drawOpen(open, x, exact);
+    else {
+      NOTES.forEach((_, i) => {
+        if (shown[i] <= 0.01) return;
+        let p = slot(i);
+        if (ch === 1) p = G.solo;
+        else if (ch === 2 && i === 0) {
+          const u = beat(T, 0, 0.8);
+          p = { x: lerp(G.solo.x, p.x, u), y: lerp(G.solo.y, p.y, u) };
+        }
+        drawNote(i, p.x, p.y, { a: shown[i], ticks: ticks[i], lit: lit[i], torn: cur.tornA[i] });
+      });
+      if (ch === 1 && !compact) {
+        const o: TextOpt = { size: 14, colour: ink(0.6) }, ax = G.solo.x + G.nw + 22;
+        put('← what it looks for in the text', ax, G.solo.y + 28, o);
+        put('← the word it makes more likely', ax, G.solo.y + 62, o);
+        put('← it matches only if it finds both', ax, G.solo.y + 94, o);
+      }
+      // the words of the notes that just lit drop into the blank
+      for (const c of chips) {
+        const i = c.i;
+        if (!lit[i] || cur.tornA[i] > 0.5) continue;
+        const u = (cur.age - litAt(i) - 0.15) / 0.75;
+        if (u <= 0 || u >= 1) continue;
+        const e = ease(u);
+        put(c.tok, lerp(c.x, blankAt.x, e), lerp(c.y, blankAt.y, e), { size: 15, weight: 700, align: 'center', colour: mc(i), alpha: Math.sin(Math.PI * u), halo: inv(0.8) });
+      }
+    }
+    if (!matrix) drawAnswers(vis);
+    panelText(ch, exact, open >= 0 ? open : ch === 1 ? 0 : -1);
+  }
+
+  // ---------- pointer ----------
+  const local = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * (canvas.height / (canvas.width / W)) };
+  };
+  const hitAt = (q: { x: number; y: number }) => hits.find((h) => q.x >= h.x0 && q.x < h.x1 && q.y >= h.y0 && q.y < h.y1);
+  function toggle(i: number) {
+    if (S.torn.has(i)) S.torn.delete(i);
+    else S.torn.add(i);
+    S.tornAt[i] = performance.now();
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    const h = hitAt(local(e));
+    if (!h) return;
+    adopt();
+    if (h.kind === 'open') S.open = h.i;
+    else if (h.kind === 'close') S.open = -1;
+    else toggle(h.i);
+    toExplore();
   });
   canvas.addEventListener('pointermove', (e) => {
-    const q = local(e);
-    if (dragging) { moveX(q); return; }
-    S.hover = memoryAt(q);
-    S.hoverPrompt = inMap(q) ? promptAt(q) : -1;
-    canvas.style.cursor = S.hover >= 0 || S.hoverPrompt >= 0 ? 'pointer' : inMap(q) ? 'crosshair' : '';
+    const h = hitAt(local(e));
+    S.hover = h && h.kind !== 'close' ? h.i : -1;
+    canvas.style.cursor = h ? 'pointer' : '';
   });
-  const release = () => { dragging = false; };
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('pointerleave', () => { S.hover = -1; S.hoverPrompt = -1; });
+  canvas.addEventListener('pointerleave', () => { S.hover = -1; });
 
-  function scene(o: { prompt: string; t?: number; off?: number[]; view?: 'memory' | 'matrix'; ffn?: boolean }) {
-    choose(o.prompt);
-    S.t = o.t ?? 0.75;
-    setThr(S.t);
-    S.off = new Set(o.off ?? []);
-    S.ffn = o.ffn ?? true;
-    setFfn(S.ffn);
-    S.view = o.view ?? 'memory';
+  // ---------- show me ----------
+  function scene(o: { id: string; torn?: number[]; view?: 'notes' | 'matrix'; open?: number }) {
+    S.sentence = o.id;
+    S.since = performance.now();
+    S.torn = new Set(o.torn ?? []);
+    S.tornAt = NOTES.map(() => -Infinity);
+    S.view = o.view ?? 'notes';
     views.select(S.view);
+    S.open = o.open ?? -1;
+    S.mine = true;
+    keep = true;
+    st.go(LAST);
   }
+  const replay = (ch: number) => { st.go(ch); st.play(true); };
   tries({
-    france: () => scene({ prompt: 'france' }),
-    blend: () => scene({ prompt: 'country' }),
-    ablate: () => scene({ prompt: 'france', off: [0] }),
-    nothing: () => scene({ prompt: 'hello' }),
-    broad: () => scene({ prompt: 'meeting', t: 0.4 }),
-    matrices: () => scene({ prompt: 'france', view: 'matrix' }),
+    where: () => replay(0),
+    count: () => scene({ id: 'japan', open: 0 }),
+    add: () => scene({ id: 'country' }),
+    tear: () => scene({ id: 'france', torn: [0] }),
+    hello: () => scene({ id: 'hello' }),
+    matrices: () => scene({ id: 'france', view: 'matrix' }),
   });
 
-  choose('france');
-  views.select('memory');
-  requestAnimationFrame(frame);
+  views.select('notes');
+  st.start();
 </script>
