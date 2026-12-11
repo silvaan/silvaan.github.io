@@ -1,0 +1,732 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Seg from '../../../components/sim/Seg.astro';
+import Transport from '../../../components/sim/Transport.astro';
+import Actions from '../../../components/sim/Actions.astro';
+import Checks from '../../../components/sim/Checks.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+import Predict from '../../../components/sim/Predict.astro';
+import { SEQS } from '../../../lib/induction-heads';
+---
+
+<SimLayout
+  areaSlug="deep-learning"
+  title="Induction Heads"
+  description="Two attention heads working as a pair let a model copy from its own prompt: one notes which word came before each word, the other finds the last time the current word appeared and predicts what followed it. It works even on nonsense it has never seen."
+  shortcuts={['run', 'reset', 'fullscreen']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <canvas
+          id="ih"
+          width="1000"
+          height="640"
+          role="img"
+          aria-label="A row of made-up words that repeats. Under each word, a note of the word before it, written by the first attention head, and a bar for how sure the model was of that word. Above the row, an arc from the selected word to the word that followed its earlier copy, which the second attention head copies as the guess for the next word."
+        ></canvas>
+      </div>
+      <Caption hint="Click a word to see what both heads do for it · pick a sequence, change a word, or switch a head off" />
+      <Result label="Next word" />
+    </div>
+
+    <div class="sim-panel">
+      <Seg
+        id="ch"
+        label="Chapter"
+        attr="c"
+        options={[
+          { value: '0', label: '1 · Copying' },
+          { value: '1', label: '2 · Head one' },
+          { value: '2', label: '3 · Head two' },
+          { value: '3', label: '4 · A pair' },
+          { value: '4', label: '5 · Try it' },
+        ]}
+      />
+      <Transport>
+        <button type="button" class="btn ghost" id="next">Next chapter →</button>
+      </Transport>
+      <Seg id="seq" label="Text" options={SEQS.map((s) => ({ value: s.id, label: s.label }))} />
+      <Checks
+        label="Heads"
+        items={[
+          { id: 'h1', label: 'Head 1: note the word before', checked: true },
+          { id: 'h2', label: 'Head 2: copy what came next', checked: true },
+        ]}
+      />
+      <Actions>
+        <button type="button" class="btn ghost" id="newseq">New made-up text</button>
+        <button type="button" class="btn ghost" id="change">Change the clicked word</button>
+      </Actions>
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      “zk 7q mo ff wu” means nothing, and the model has never seen it. The first time through, every word is a 1 in
+      22 guess. When it repeats, the model is 97% sure of almost every word. Only the first word of the repeat is
+      still a surprise: nothing before it said what comes after “wu”. <Try id="copy" label="Play it" />
+    </li>
+    <li>
+      Head 1 looks at positions, not meanings: every word attends to the word one step to its left and keeps a note of
+      it. After this layer, “ff” carries the note “came after mo”. <Try id="notes" />
+    </li>
+    <li>
+      Head 2 is an ordinary <a href="/simulations/deep-learning/attention">attention</a> head whose question is the
+      current word and whose labels are those notes. At the second “mo” it finds the note “came after mo” on “ff” and
+      copies “ff”. The rule it carries out is <b>A B … A → B</b>. <Try id="find" />
+    </li>
+    <li>
+      <Predict
+        q="Switch head 1 off. What happens to the second round of “zk 7q mo ff wu”?"
+        options={['Head 2 still finds the words and copies them', 'The model goes back to guessing']}
+        answer={1}
+        run="blind"
+      >
+        Head 2 never searches for the word itself, only for a note that names it. With head 1 off there are no notes,
+        so head 2 finds nothing and the guesses fall back to 1 in 22. The copy needs both heads, in two layers, one
+        after the other. <Try id="blind" />
+      </Predict>
+    </li>
+    <li>
+      The same pair copies a name: after “Ada Vell met Bo at noon. Then Ada” it says “Vell”. It works for any pattern
+      shown earlier in the prompt, which is a large part of how a model follows examples it is given, often called
+      in-context or few-shot learning. <Try id="name" />
+    </li>
+    <li>
+      Olsson and colleagues (2022) found heads like these in every transformer they studied. During training they
+      form suddenly, as a small bump in the loss curve, at the same moment the model gets much better at using long
+      prompts. Here the weights are set by hand so the circuit is exact: a real model learns them, its heads are
+      fuzzier, and the note is a direction in its list of numbers rather than a separate box.
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas, isCompact, textPx } from '../../../lib/sim';
+  import { equation } from '../../../lib/equation';
+  import { stageInk, fixed, arrow } from '../../../lib/draw';
+  import { result, tries, el, segmented, check } from '../../../lib/panel';
+  import { story, headline, withAlpha, isLight, mix, beat, lerp, ease } from '../../../lib/story';
+  import { SEQS, VOCAB, NONSENSE, run, guessAt, randomSeq } from '../../../lib/induction-heads';
+  import type { Pass } from '../../../lib/induction-heads';
+
+  // Induction heads told as two notes passed along a row of words: the
+  // behaviour (a made-up text copied the second time), head 1 writing each
+  // word a note of the word before, head 2 finding the note that names the
+  // current word and copying its owner, the pair broken by switching head 1
+  // off, then the reader's turn.
+  const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
+  const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const LAST = 4;
+
+  const canvas = el('ih') as HTMLCanvasElement;
+  const { ctx, W } = setupCanvas(canvas);
+  const { ink, inv, bg } = stageInk(canvas);
+  const setEq = equation();
+  const setResult = result();
+  let light = isLight(canvas);
+  /** A phone shows the stage at a third of its size, so it gets its own, sparser picture. */
+  let compact = false;
+
+  const H1C = () => (light ? '#0d9488' : '#5eead4');
+  const H2C = () => (light ? '#db2777' : '#f472b6');
+  const ACC = () => (light ? '#b45309' : '#fbbf24');
+  const SURE = () => (light ? '#16a34a' : '#4ade80');
+  const GREY = () => (light ? '#9ca3af' : '#6b7280');
+  const pct = (a: number) => `${Math.round(a * 100)}%`;
+  const byId = (id: string) => SEQS.find((s) => s.id === id) ?? SEQS[0];
+
+  // ---------- state ----------
+  type Cur = {
+    words: string[];
+    /** the word whose heads are shown, or −1 */
+    focus: number;
+    /** how strongly each head writes, 0 to 1 */
+    h1: number;
+    h2: number;
+    /** how many words have been typed so far */
+    typed: number;
+    /** how far each word's note has been written, 0 to 1 */
+    notes: number[];
+    /** head 2 reading the notes one by one, 0 to 1, or −1 */
+    scan: number;
+    /** head 2's arc drawn so far, and the copied word on its way */
+    arc: number;
+    fly: number;
+    /** chapter 1 only: the brackets over the two rounds */
+    brackets: number;
+    /** the guess after the last word, shown in the empty slot */
+    slot: number;
+    /** the bars, dimmed while they are not the point */
+    bars: number;
+  };
+  const S = {
+    seq: 'twice',
+    words: byId('twice').words.slice(),
+    focus: 7,
+    h1: true,
+    h2: true,
+    /** the heads' strengths as drawn, eased towards on or off */
+    h1v: 1,
+    h2v: 1,
+    /** performance.now() when the focus last changed */
+    focusAt: 0,
+    hover: -1,
+    /** The reader's controls are in charge, not the tour's. */
+    mine: false,
+  };
+  let cur: Cur = full(S.words, 7);
+  let keep = false, shownSeq = '', lastNow = 0;
+  type Hit = { i: number; x0: number; y0: number; x1: number; y1: number };
+  let hits: Hit[] = [];
+
+  function full(words: string[], focus: number): Cur {
+    return { words, focus, h1: 1, h2: 1, typed: words.length, notes: words.map(() => 1), scan: -1, arc: 1, fly: 1, brackets: 0, slot: 1, bars: 1 };
+  }
+
+  // ---------- text ----------
+  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number; halo?: string };
+  /** A logical size that never shows under the readable floor. */
+  const fpx = (size: number) => textPx(canvas, size, compact ? 9.5 : 11, compact ? 3 : 2);
+  const fontOf = (o: TextOpt) => `${o.weight ?? 500} ${fpx(o.size ?? 14)}px ${o.mono ? MONO : SANS}`;
+  /** Draws a label and returns its width. */
+  function put(s: string, x: number, y: number, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    ctx.textAlign = o.align ?? 'left';
+    ctx.textBaseline = 'middle';
+    ctx.globalAlpha *= o.alpha ?? 1;
+    if (o.halo) {
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = o.halo;
+      ctx.strokeText(s, x, y);
+    }
+    ctx.fillStyle = o.colour ?? ink(0.85);
+    ctx.fillText(s, x, y);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  function rr(x: number, y: number, w: number, h: number, r = 5) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, Math.max(0, w), h, r);
+  }
+  const lw = (n: number) => (compact ? n * 2 : n);
+
+  // ---------- layout ----------
+  type Geo = { x0: number; x1: number; lab: number; tokY: number; noteY: number; barTop: number; barBase: number };
+  const DESK: Geo = { x0: 150, x1: 972, lab: 132, tokY: 372, noteY: 456, barTop: 512, barBase: 606 };
+  const PHONE: Geo = { x0: 24, x1: 976, lab: 0, tokY: 330, noteY: 440, barTop: 508, barBase: 620 };
+  let G = DESK;
+  /** One column per word plus the empty slot for the next one. */
+  const colW = (n: number) => Math.min(compact ? 112 : 84, (G.x1 - G.x0) / (n + 1));
+  const cx = (k: number, n: number) => (G.x0 + G.x1) / 2 + (k - n / 2) * colW(n);
+  const chipH = () => fpx(16) + (compact ? 22 : 14);
+  const noteH = () => fpx(13) + (compact ? 16 : 10);
+
+  // ---------- the tour ----------
+  const chapters = [
+    { dur: 13, title: 'Copying from the prompt', body: 'This text is made up, so the model has never seen it. The first time through it can only guess. When the text repeats, it gets almost every word right: it copies from what it just read.' },
+    { dur: 11, title: 'Head one: the word before', body: 'In the first layer, one attention head does a single simple thing. Every word looks one step to its left and keeps a note of the word it finds there.' },
+    { dur: 16.5, title: 'Head two: find me, then look right', body: 'A head in the next layer reads those notes. The second “mo” looks for a note that says “mo”. It belongs to “ff”, the word that came after “mo” last time, so “ff” is the guess.' },
+    { dur: 14, title: 'A pair that needs both', body: 'Switch head one off and the notes are gone. Head two still looks, but finds nothing to match, and the model is back to guessing. Neither head can copy on its own.' },
+    { dur: Infinity, title: 'Try it', body: 'Click a word to see what both heads do for it. Pick a text, make up a new one, change a word, or switch a head off.' },
+  ];
+  function tourAt(ch: number, t: number): Cur {
+    const words = byId('twice').words, n = words.length;
+    const c = full(words, n - 1);
+    if (ch === 0) {
+      c.typed = Math.max(0, Math.min(n, Math.floor((t - 0.6) / 0.45) + 1));
+      c.focus = -1;
+      c.brackets = beat(t, 6, 6.8);
+      c.slot = beat(t, 8.6, 9.2);
+    } else if (ch === 1) {
+      c.focus = -1;
+      c.notes = words.map((_, k) => beat(t, 0.8 + 0.4 * k, 1.2 + 0.4 * k));
+      c.bars = 0.35;
+      c.slot = 0;
+    } else if (ch === 2) {
+      const steps = [{ at: 0, f: 7 }, { at: 9, f: 8 }, { at: 12.5, f: 9 }];
+      let k = 0;
+      while (k + 1 < steps.length && t >= steps[k + 1].at) k++;
+      const u = t - steps[k].at;
+      c.focus = steps[k].f;
+      if (k === 0) {
+        c.scan = t < 1 ? -1 : t < 4.4 ? (t - 1) / 3.4 : -1;
+        c.arc = beat(t, 4.4, 5.1);
+        c.fly = (t - 5.3) / 0.9;
+      } else {
+        c.arc = beat(u, 0.1, 0.6);
+        c.fly = (u - 0.7) / 0.8;
+      }
+      c.slot = c.focus === n - 1 ? 1 : 0;
+    } else if (ch === 3) {
+      c.focus = 7;
+      c.h1 = 1 - beat(t, 3, 4.2) + beat(t, 10, 11);
+      c.slot = 0;
+    }
+    return c;
+  }
+
+  // ---------- drawing ----------
+  function chip(x: number, y: number, w: number, h: number, fill: string, stroke: string, width: number, dash = false) {
+    rr(x - w / 2, y - h / 2, w, h, compact ? 10 : 7);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.save();
+    if (dash) ctx.setLineDash(compact ? [10, 8] : [5, 4]);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Row names, in the margin on a desktop. */
+  function rowNames(c: Cur, n: number) {
+    if (compact) return;
+    const o: TextOpt = { size: 13, align: 'right', colour: ink(0.5) };
+    put('words', G.lab, G.tokY, o);
+    const nA = Math.max(...c.notes) * Math.max(0.3, c.h1);
+    if (nA > 0.01) {
+      put('head 1’s note:', G.lab, G.noteY - 9, { ...o, colour: withAlpha(H1C(), 0.9 * nA) });
+      put('came after', G.lab, G.noteY + 9, { ...o, colour: withAlpha(H1C(), 0.9 * nA) });
+    }
+    put('how sure it', G.lab, (G.barTop + G.barBase) / 2 - 2, { ...o, alpha: c.bars });
+    put('was of the word', G.lab, (G.barTop + G.barBase) / 2 + 16, { ...o, alpha: c.bars });
+    void n;
+  }
+
+  /** Head 1: an arrow from each word's left neighbour down into its note. */
+  function drawNotes(c: Cur, p: Pass, n: number) {
+    const nh = noteH(), w = Math.min(colW(n) - (compact ? 14 : 18), compact ? 96 : 66);
+    const yT = G.tokY + chipH() / 2 + 3, yN = G.noteY - nh / 2 - 2;
+    for (let k = 0; k < Math.min(n, c.typed); k++) {
+      const a = c.notes[k];
+      if (a <= 0.01) continue;
+      const x = cx(k, n);
+      const note = p.note[k], best = note.indexOf(Math.max(...note)), strong = note[best];
+      const focusHere = c.focus >= 0 && k === c.focus;
+      // the arrow from the word before
+      if (k > 0) {
+        const xp = cx(k - 1, n), u = ease(a);
+        const al = a * c.h1 * (c.focus < 0 || focusHere ? 0.85 : 0.35);
+        if (al > 0.01) {
+          ctx.save();
+          ctx.strokeStyle = ctx.fillStyle = withAlpha(H1C(), al);
+          ctx.lineWidth = lw(focusHere ? 2 : 1.5);
+          const ym = (yT + yN) / 2;
+          // grow along the curve
+          ctx.beginPath();
+          const N = 24;
+          let px = xp, py = yT;
+          ctx.moveTo(px, py);
+          for (let s = 1; s <= N * u; s++) {
+            const tt = s / N, it = 1 - tt;
+            px = it ** 3 * xp + 3 * it * it * tt * xp + 3 * it * tt * tt * x + tt ** 3 * x;
+            py = it ** 3 * yT + 3 * it * it * tt * ym + 3 * it * tt * tt * ym + tt ** 3 * yN;
+            ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+          if (u > 0.95) arrow(ctx, x, yN - (compact ? 14 : 8), x, yN, compact ? 14 : 7);
+          ctx.restore();
+        }
+      }
+      // the note itself
+      const show = k === 0 ? 0 : strong * c.h1;
+      const na = a * (k === 0 ? 0.6 : Math.max(0.25, Math.min(1, c.h1 * 1.2)));
+      ctx.save();
+      ctx.globalAlpha = na;
+      chip(x, G.noteY, w, nh, withAlpha(H1C(), 0.12 * Math.min(1, show * 1.5)), withAlpha(H1C(), 0.25 + 0.5 * show), lw(1), show < 0.3);
+      ctx.restore();
+      if (k > 0 && show > 0.05) put(VOCAB[best], x, G.noteY, { size: 13, mono: true, weight: 600, align: 'center', colour: H1C(), alpha: a * Math.min(1, show * 1.4) });
+      else if (k === 0) put('·', x, G.noteY, { size: 13, mono: true, align: 'center', colour: ink(0.35), alpha: a });
+    }
+  }
+
+  function drawWords(c: Cur, p: Pass, n: number, matchIdx: number[]) {
+    const h = chipH(), w = Math.min(colW(n) - 10, compact ? 104 : 72);
+    for (let k = 0; k < Math.min(n, c.typed); k++) {
+      const x = cx(k, n), f = k === c.focus, src = matchIdx.includes(k) && c.arc > 0.3;
+      const hov = k === S.hover;
+      const fill = f ? withAlpha(H2C(), 0.16) : src ? withAlpha(H2C(), 0.09 * c.arc) : ink(hov ? 0.09 : 0.05);
+      const stroke = f ? H2C() : src ? withAlpha(H2C(), 0.4 + 0.5 * c.arc) : ink(hov ? 0.45 : 0.25);
+      chip(x, G.tokY, w, h, fill, stroke, lw(f ? 2 : 1.2));
+      put(c.words[k], x, G.tokY, { size: 16, mono: true, weight: 600, align: 'center', colour: f ? H2C() : ink(0.9) });
+      hits.push({ i: k, x0: x - colW(n) / 2, y0: G.tokY - h / 2 - 6, x1: x + colW(n) / 2, y1: G.tokY + h / 2 + 6 });
+    }
+    // the empty slot for the word that comes next
+    if (c.typed >= n) {
+      const x = cx(n, n), g = guessAt(p, n - 1), sure = g.p >= 0.2;
+      const a = c.slot * (sure ? 1 : 0) * (c.focus === n - 1 && c.fly < 1 ? 0 : 1);
+      chip(x, G.tokY, w, h, withAlpha(ACC(), 0.12 * a), withAlpha(a ? ACC() : ink(1), a ? 0.8 : 0.3), lw(1.2), true);
+      if (a > 0.02) put(g.word, x, G.tokY, { size: 16, mono: true, weight: 700, align: 'center', colour: ACC(), alpha: a });
+      put('?', x, G.tokY, { size: 16, mono: true, weight: 600, align: 'center', colour: ink(0.4), alpha: 1 - a });
+      if (!compact) put('next', x, G.tokY + h / 2 + 14, { size: 12, align: 'center', colour: ink(0.45) });
+    }
+  }
+
+  function drawBars(c: Cur, p: Pass, n: number) {
+    const bw = Math.min(colW(n) * 0.42, compact ? 46 : 30), top = G.barTop + (compact ? 30 : 20), base = G.barBase;
+    ctx.save();
+    ctx.globalAlpha = c.bars;
+    ctx.strokeStyle = ink(0.15);
+    ctx.lineWidth = lw(1);
+    ctx.beginPath();
+    ctx.moveTo(cx(0, n) - colW(n) / 2 + 6, base + 0.5);
+    ctx.lineTo(cx(n - 1, n) + colW(n) / 2 - 6, base + 0.5);
+    ctx.stroke();
+    for (let k = 0; k < Math.min(n, c.typed); k++) {
+      const x = cx(k, n), s = p.sure[k], h = Math.max(2, (base - top) * s);
+      rr(x - bw / 2, base - h, bw, h, compact ? 5 : 3);
+      ctx.fillStyle = mix(GREY(), SURE(), Math.min(1, s * 1.15));
+      ctx.fill();
+      put(pct(s), x, base - h - (compact ? 16 : 11), { size: 12, mono: true, weight: s > 0.5 ? 700 : 500, align: 'center', colour: s > 0.5 ? SURE() : ink(0.5) });
+    }
+    ctx.restore();
+  }
+
+  /** Chapter 1: which round could only be guessed and which was copied. */
+  function drawBrackets(c: Cur, n: number) {
+    if (c.brackets <= 0) return;
+    const y = G.tokY - chipH() / 2 - (compact ? 40 : 30), half = n / 2;
+    const spans: [number, number, string, string][] = [
+      [0, half - 1, compact ? 'first time: a guess' : 'first time: nothing to go on', ink(0.6)],
+      [half, n - 1, compact ? 'again: copied' : 'second time: copied', SURE()],
+    ];
+    ctx.save();
+    ctx.globalAlpha = c.brackets;
+    for (const [a, b, label, col] of spans) {
+      const x0 = cx(a, n) - colW(n) / 2 + 8, x1 = cx(b, n) + colW(n) / 2 - 8;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw(1.4);
+      ctx.beginPath();
+      ctx.moveTo(x0, y + 8);
+      ctx.lineTo(x0, y);
+      ctx.lineTo(x1, y);
+      ctx.lineTo(x1, y + 8);
+      ctx.stroke();
+      put(label, (x0 + x1) / 2, y - (compact ? 20 : 14), { size: 14, weight: 600, align: 'center', colour: col });
+    }
+    ctx.restore();
+  }
+
+  /** Head 2: from the current word up to the word whose note names it, and the copy. */
+  function drawHead2(c: Cur, p: Pass, n: number) {
+    const f = c.focus;
+    if (f < 0 || f >= n) return [] as number[];
+    const att = p.att2[f], top = G.tokY - chipH() / 2 - 3;
+    const words = att.slice(1).map((a, j) => ({ a, j })).filter((o) => o.a > 0.06);
+    const nh = noteH(), nw = Math.min(colW(n) - (compact ? 14 : 18), compact ? 96 : 66);
+    // reading the notes one after the other
+    if (c.scan >= 0) {
+      const s = Math.min(f, Math.floor(c.scan * (f + 1)));
+      const x = cx(s, n);
+      rr(x - nw / 2 - 4, G.noteY - nh / 2 - 4, nw + 8, nh + 8, compact ? 12 : 9);
+      ctx.strokeStyle = withAlpha(H2C(), 0.8);
+      ctx.lineWidth = lw(2);
+      ctx.stroke();
+      for (const o of words) {
+        if (o.j > s) continue;
+        rr(cx(o.j, n) - nw / 2 - 4, G.noteY - nh / 2 - 4, nw + 8, nh + 8, compact ? 12 : 9);
+        ctx.strokeStyle = H2C();
+        ctx.lineWidth = lw(2.4);
+        ctx.stroke();
+      }
+    } else if (c.arc > 0) {
+      for (const o of words) {
+        rr(cx(o.j, n) - nw / 2 - 4, G.noteY - nh / 2 - 4, nw + 8, nh + 8, compact ? 12 : 9);
+        ctx.strokeStyle = withAlpha(H2C(), Math.min(1, o.a * 1.2) * c.arc * c.h2);
+        ctx.lineWidth = lw(2.2);
+        ctx.stroke();
+      }
+    }
+    const sum = words.reduce((s, o) => s + o.a, 0);
+    const xf = cx(f, n);
+    if (c.arc > 0 && c.scan < 0) {
+      if (sum < 0.3 || c.h2 < 0.05) {
+        put(c.h2 < 0.05 ? 'head 2 is off' : 'head 2 finds no note that says “' + c.words[f] + '”', xf, top - (compact ? 26 : 18), { size: 13, align: f > n / 2 ? 'right' : 'left', colour: ink(0.6), alpha: c.arc, halo: inv(0.9) });
+      }
+      for (const o of words) {
+        const xj = cx(o.j, n), d = Math.abs(xf - xj), hgt = Math.min(compact ? 170 : 150, 44 + 0.42 * d);
+        const al = Math.min(1, o.a * 1.3) * c.h2;
+        if (al < 0.02) continue;
+        ctx.save();
+        ctx.strokeStyle = ctx.fillStyle = withAlpha(H2C(), al);
+        ctx.lineWidth = lw(1 + 3 * o.a);
+        ctx.beginPath();
+        const N = 32, u = c.arc;
+        for (let s = 0; s <= N * u; s++) {
+          const tt = s / N, it = 1 - tt;
+          const px = it ** 3 * xf + 3 * it * it * tt * xf + 3 * it * tt * tt * xj + tt ** 3 * xj;
+          const py = it ** 3 * top + 3 * it * it * tt * (top - hgt) + 3 * it * tt * tt * (top - hgt) + tt ** 3 * top;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        if (u > 0.97) arrow(ctx, xj, top - (compact ? 16 : 10), xj, top, compact ? 16 : 8);
+        if (u > 0.97 && o.a > 0.3 && !compact) {
+          put(pct(o.a), (xf + xj) / 2, top - hgt * 0.75 - 12, { size: 12, mono: true, weight: 600, align: 'center', colour: H2C(), halo: inv(0.9) });
+        }
+        ctx.restore();
+      }
+    }
+    // the copied word drops into place after the current word
+    const g = guessAt(p, f);
+    const tx = cx(f + 1, n), ty = f === n - 1 ? G.tokY : G.tokY - chipH() / 2 - (compact ? 28 : 20);
+    if (g.p >= 0.2 && c.fly > 0) {
+      if (c.fly >= 1 && f < n - 1) {
+        const ok = c.words[f + 1] === g.word;
+        const label = `${g.word} ${pct(g.p)}`;
+        ctx.save();
+        ctx.font = fontOf({ size: 13, mono: true, weight: 700 });
+        const w = ctx.measureText(label).width + (compact ? 26 : 16), h = fpx(13) + (compact ? 14 : 8);
+        ctx.restore();
+        chip(tx, ty, w, h, withAlpha(ACC(), 0.14), withAlpha(ACC(), 0.8), lw(1.2));
+        put(label, tx, ty, { size: 13, mono: true, weight: 700, align: 'center', colour: ACC() });
+        if (!compact) put(ok ? 'guess ✓' : 'guess', tx, ty - h / 2 - 10, { size: 11, align: 'center', colour: ink(0.5) });
+      }
+    }
+    return words.filter((o) => o.a > 0.3).map((o) => o.j);
+  }
+
+  // ---------- result strip and equation ----------
+  function panelText(c: Cur, p: Pass) {
+    const n = p.n, f = c.focus >= 0 ? c.focus : Math.min(n, c.typed) - 1;
+    if (f < 0) {
+      setResult({ value: '…', status: 'reading the text', note: '' });
+      return;
+    }
+    const g = guessAt(p, f), A = c.words[f];
+    const att = p.att2[f].slice(1), j = att.indexOf(Math.max(...att)), a = att[j] ?? 0;
+    const found = a > 0.3 && c.h1 > 0.3 && c.h2 > 0.3;
+    setResult({
+      value: g.p >= 0.2 ? `${g.word} ${pct(g.p)}` : 'no idea',
+      colour: g.p >= 0.2 ? ACC() : undefined,
+      status: found ? `after “${A}”: head 2 looks at “${c.words[j]}” (${pct(a)})` : `after “${A}”: nothing to copy`,
+      note: c.h1 < 0.5
+        ? 'Head 1 is off, so no word carries a note of the word before it. Head 2 has nothing to match, and the model is back to guessing.'
+        : c.h2 < 0.5
+          ? 'Head 2 is off: the notes are written, but nothing reads them, so nothing is copied.'
+          : found
+            ? `Last time “${A}” appeared, “${c.words[j]}” came next. So the guess is “${c.words[j]}”.`
+            : `“${A}” has not appeared before, so there is nothing to copy. Every word is a 1 in ${VOCAB.length} guess.`,
+    });
+    const t = (s: string) => `\\text{${s.replace(/\./g, '.')}}`;
+    const prev = f > 0 ? c.words[f - 1] : 'start';
+    setEq({
+      rule: [
+        [`\\text{head 1: } n_i = w_{i-1}`, H1C()],
+        '\\qquad',
+        [`\\text{head 2: } a_j = \\mathrm{softmax}_j\\,(w_i \\cdot n_j)`, H2C()],
+        '\\qquad',
+        [`\\text{guess} = \\textstyle\\sum_j a_j\\, w_j`, ACC()],
+      ],
+      live: found
+        ? [[`n_{${t(c.words[j])}} = ${t(A)}`, H1C()], '\\quad', [`a_{${t(c.words[j])}} = ${fixed(a, 2)}`, H2C()], '\\quad', [`\\Rightarrow \\text{guess } ${t(g.word)}`, ACC()]]
+        : [[`n_{${t(A)}} = ${t(prev)}`, H1C()], '\\quad', `\\text{no note says } ${t(A)} \\Rightarrow \\text{no guess}`],
+    });
+  }
+
+  // ---------- controls ----------
+  /** The reader takes over from where the tour was. */
+  function adopt(now = performance.now()) {
+    if (S.mine) return;
+    S.words = cur.words.slice();
+    S.seq = SEQS.find((s) => s.words.join() === S.words.join())?.id ?? '';
+    S.focus = cur.focus >= 0 ? cur.focus : S.words.length - 1;
+    S.h1 = cur.h1 > 0.5;
+    S.h2 = cur.h2 > 0.5;
+    S.h1v = cur.h1;
+    S.h2v = cur.h2;
+    setH1(S.h1);
+    setH2(S.h2);
+    S.focusAt = now - 5000;
+    S.mine = true;
+  }
+  function resetControls() {
+    S.h1 = S.h2 = true;
+    S.h1v = S.h2v = 1;
+    setH1(true);
+    setH2(true);
+  }
+  /** Things the current chapter cannot show: carry the state over to Try it. */
+  function toExplore() {
+    if (st.chapter() === LAST) return;
+    adopt();
+    keep = true;
+    st.go(LAST);
+  }
+  function setWords(words: string[], seq: string) {
+    S.words = words;
+    S.seq = seq;
+    S.focus = words.length - 1;
+    S.focusAt = performance.now();
+  }
+  const seqs = segmented('seq', (id) => {
+    adopt();
+    setWords(byId(id).words.slice(), id);
+    toExplore();
+  });
+  const setH1 = check('h1', (on) => {
+    adopt();
+    S.h1 = on;
+    if (st.chapter() < 3) toExplore();
+  });
+  const setH2 = check('h2', (on) => {
+    adopt();
+    S.h2 = on;
+    if (st.chapter() < 3) toExplore();
+  });
+  el('newseq').addEventListener('click', () => {
+    adopt();
+    setWords(randomSeq(5), '');
+    toExplore();
+  });
+  el('change').addEventListener('click', () => {
+    adopt();
+    const f = S.focus, old = S.words[f];
+    const pool = NONSENSE.filter((w) => w !== old && !S.words.includes(w));
+    S.words = S.words.slice();
+    S.words[f] = pool[Math.floor(Math.random() * pool.length)];
+    S.seq = '';
+    S.focusAt = performance.now();
+    toExplore();
+  });
+
+  const st = story({
+    chapters,
+    enter(i) {
+      if (i === LAST) {
+        if (!keep) {
+          resetControls();
+          setWords(byId('twice').words.slice(), 'twice');
+          S.focus = 7;
+          S.focusAt = performance.now() - 5000;
+        }
+        keep = false;
+        S.mine = true;
+      } else {
+        S.mine = false;
+        resetControls();
+      }
+    },
+    relevant: (i) => (i === LAST ? null : i === 3 ? ['h1', 'h2'] : ['seq']),
+    frame,
+  });
+
+  // ---------- loop ----------
+  function frame(ch: number, t: number) {
+    light = isLight(canvas);
+    compact = isCompact(canvas);
+    G = compact ? PHONE : DESK;
+    const now = performance.now(), dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0;
+    lastNow = now;
+    const user = ch === LAST || st.manual();
+    if (user) adopt(now);
+    else if (S.mine) {
+      S.mine = false;
+      resetControls();
+    }
+    if (user) {
+      const k = 1 - Math.exp(-dt * 6);
+      S.h1v += ((S.h1 ? 1 : 0) - S.h1v) * k;
+      S.h2v += ((S.h2 ? 1 : 0) - S.h2v) * k;
+      const age = (now - S.focusAt) / 1000;
+      cur = { ...full(S.words, S.focus), h1: S.h1v, h2: S.h2v, arc: beat(age, 0, 0.45), fly: (age - 0.5) / 0.7 };
+    } else cur = tourAt(ch, t);
+    const seqNow = user ? S.seq : 'twice';
+    if (seqNow !== shownSeq) {
+      shownSeq = seqNow;
+      if (seqNow) seqs.select(seqNow);
+      else seqs.clear();
+    }
+    const p = run(cur.words, cur.h1, cur.h2), n = p.n;
+
+    hits = [];
+    ctx.clearRect(0, 0, W, canvas.height);
+    headline(ctx, ink, {
+      index: ch, count: chapters.length, title: chapters[ch].title, body: chapters[ch].body,
+      t: user ? Math.max(t, 2) : t, width: 680, manual: ch !== LAST && st.manual(),
+    });
+    rowNames(cur, n);
+    drawBars(cur, p, n);
+    if (ch >= 1) drawNotes(cur, p, n);
+    const src = drawHead2(cur, p, n);
+    drawWords(cur, p, n, src);
+    // the arc and the copy go over the words, so draw them once more on top
+    if (cur.focus >= 0 && cur.fly > 0 && cur.fly < 1) drawFlyOnly(cur, p, n);
+    drawBrackets(cur, n);
+    if (ch === 3 && cur.h1 < 0.5) {
+      put('head 1 switched off', (G.x0 + G.x1) / 2, G.noteY, { size: 15, weight: 700, align: 'center', colour: ink(0.7), halo: inv(0.95), alpha: 1 - cur.h1 * 2 });
+    }
+    panelText(cur, p);
+  }
+  /** The flying word, drawn last so the word chips never cover it. */
+  function drawFlyOnly(c: Cur, p: Pass, n: number) {
+    const f = c.focus, g = guessAt(p, f);
+    if (g.p < 0.2) return;
+    const att = p.att2[f].slice(1), src = att.indexOf(Math.max(...att));
+    const tx = cx(f + 1, n), ty = f === n - 1 ? G.tokY : G.tokY - chipH() / 2 - (compact ? 28 : 20);
+    const e = ease(c.fly), x = lerp(cx(src, n), tx, e), y = lerp(G.tokY, ty, e) - Math.sin(Math.PI * e) * (compact ? 120 : 90);
+    put(g.word, x, y, { size: 16, mono: true, weight: 700, align: 'center', colour: ACC(), halo: inv(0.85) });
+  }
+
+  // ---------- pointer ----------
+  const local = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * (canvas.height / (canvas.width / W)) };
+  };
+  const hitAt = (q: { x: number; y: number }) => hits.find((h) => q.x >= h.x0 && q.x < h.x1 && q.y >= h.y0 && q.y < h.y1);
+  canvas.addEventListener('pointerdown', (e) => {
+    const h = hitAt(local(e));
+    if (!h) return;
+    adopt();
+    S.focus = h.i;
+    S.focusAt = performance.now();
+    toExplore();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const h = hitAt(local(e));
+    S.hover = h ? h.i : -1;
+    canvas.style.cursor = h ? 'pointer' : '';
+  });
+  canvas.addEventListener('pointerleave', () => { S.hover = -1; });
+
+  // ---------- show me ----------
+  function scene(o: { seq: string; focus?: number; h1?: boolean; h2?: boolean }) {
+    const words = byId(o.seq).words.slice();
+    setWords(words, o.seq);
+    S.focus = o.focus ?? words.length - 1;
+    S.h1 = o.h1 ?? true;
+    S.h2 = o.h2 ?? true;
+    S.h1v = S.h1 ? 1 : 0;
+    S.h2v = S.h2 ? 1 : 0;
+    setH1(S.h1);
+    setH2(S.h2);
+    S.mine = true;
+    keep = true;
+    st.go(LAST);
+  }
+  const replay = (ch: number) => { st.go(ch); st.play(true); };
+  tries({
+    copy: () => replay(0),
+    notes: () => replay(1),
+    find: () => scene({ seq: 'twice', focus: 7 }),
+    blind: () => { scene({ seq: 'twice', focus: 7 }); setTimeout(() => { S.h1 = false; setH1(false); }, 700); },
+    name: () => scene({ seq: 'name' }),
+  });
+
+  st.start();
+</script>
+
+<style>
+  #ih {
+    touch-action: manipulation;
+  }
+</style>

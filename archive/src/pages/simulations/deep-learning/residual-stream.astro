@@ -1,0 +1,806 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Seg from '../../../components/sim/Seg.astro';
+import Transport from '../../../components/sim/Transport.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+import Predict from '../../../components/sim/Predict.astro';
+import { PROMPTS } from '../../../lib/residual-stream';
+---
+
+<SimLayout
+  areaSlug="deep-learning"
+  title="The Residual Stream"
+  description="A transformer is not a stack where each layer replaces the last one's output. Every word carries one list of numbers up through the model, and each layer only adds to it. Read that list halfway and watch the answer build, layer by layer, in a real GPT-2."
+  shortcuts={['run', 'reset', 'fullscreen']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <canvas
+          id="rs"
+          width="1000"
+          height="640"
+          role="img"
+          aria-label="A sentence with its next word missing. Below it, the list of numbers that GPT-2 carries for the last word runs from left to right through 12 layers. Above the list sit the 12 attentions and below it the 12 feed-forwards, each joined to the list by a line as thick as what it adds. A marker on the list shows what the model would guess if it stopped there, with a small curve for the chance of the final answer."
+        ></canvas>
+      </div>
+      <Caption hint="Pick a sentence · drag along the list to read it at any layer · click a layer to switch it off, again to put it back" />
+      <Result label="Guess at this point" />
+    </div>
+
+    <div class="sim-panel">
+      <Seg
+        id="ch"
+        label="Chapter"
+        attr="c"
+        options={[
+          { value: '0', label: '1 · One list per word' },
+          { value: '1', label: '2 · Layers add' },
+          { value: '2', label: '3 · Read it halfway' },
+          { value: '3', label: '4 · Remove a layer' },
+          { value: '4', label: '5 · Try it' },
+        ]}
+      />
+      <Transport>
+        <button type="button" class="btn ghost" id="next">Next chapter →</button>
+      </Transport>
+      <Seg id="prompt" label="Sentence" options={PROMPTS.map((p) => ({ value: p.id, label: `${p.text} …` }))} />
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      Every word enters the model as a list of numbers, and that list is what travels through all 12 layers. Nothing
+      else is passed along. The list of the last word is the one that becomes the guess. <Try id="where" label="Play it" />
+    </li>
+    <li>
+      A layer never hands a new list to the next one. It reads the list, works something out, and <b>adds</b> its
+      result to it. After the last layer the list is the word's own numbers plus everything every layer wrote. That is
+      why it is called a stream: the layers are side streams flowing into it. <Try id="adds" />
+    </li>
+    <li>
+      The model only turns the list into a guess at the very end, but the same step can be applied anywhere along the
+      way. For “The Eiffel Tower is in the French city of”, the early layers say only small words like “the”. At layer
+      8 the guess is already a city, but Rome, and at layer 9 Paris takes over with 77%. The last layers then make it
+      less sure: 18% at the end. <Try id="lens" />
+    </li>
+    <li>
+      Not every answer takes that long. After “The Statue of Liberty is in New” the guess “York” is already on top
+      after the first layer: an easy guess needs only the word before it. Facts and names come late. <Try id="york" />
+    </li>
+    <li>
+      <Predict
+        q="Switch off the feed-forward of layer 6 and ask “The Eiffel Tower is in the French city of”. What does the model say now?"
+        options={['Still Paris, just as sure', 'Another French city']}
+        answer={1}
+        run="nice"
+      >
+        It says Nice, with Lyon close behind. The rest of the model still knows a French city comes next, but part of
+        what pointed to Paris was written by that one layer. That fits the idea of a
+        <a href="/simulations/deep-learning/ffn-memory">feed-forward layer as memory</a>. <Try id="nice" />
+      </Predict>
+    </li>
+    <li>
+      In “When Mary and John went to the store, John gave a drink to”, the answer has to be copied from earlier in the
+      sentence. From layer 9 on the attentions write much more than before, and “Mary” becomes the top guess right
+      after the attention of layer 10. Moving information between words is attention's job. <Try id="names" />
+    </li>
+    <li>
+      These are real numbers from GPT-2 small, whose list has 768 numbers and passes through 12 layers. Reading the
+      list halfway is called the <b>logit lens</b>: apply the model's last normalisation and its output matrix early.
+      It is only approximate, worst in the first layers, which do not yet write in the form the end expects. Switching
+      a layer off here means replacing what it adds, at the last word only, by what it adds on average to ordinary
+      text. Switch off the feed-forward of layer 1 and almost every guess falls apart: that layer works almost like
+      part of the word's own numbers. <Try id="first" />
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas, isCompact, textPx } from '../../../lib/sim';
+  import { equation } from '../../../lib/equation';
+  import { stageInk, arrow } from '../../../lib/draw';
+  import { result, tries, el, segmented } from '../../../lib/panel';
+  import { story, headline, withAlpha, isLight, ease, beat, lerp, clamp01 } from '../../../lib/story';
+  import { LAYERS, STATIONS, PROMPTS, promptById, clean, stationOf, sameNode, stationName, settlesAt } from '../../../lib/residual-stream';
+  import type { Node, Prompt, Reading } from '../../../lib/residual-stream';
+
+  // The residual stream told along one word's list of numbers: the list every
+  // word carries through the model, the layers that add to it, the guess read
+  // off it halfway (the logit lens), one layer switched off, then the
+  // reader's turn.
+  const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
+  const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const LAST = 4, END = STATIONS - 1;
+
+  const canvas = el('rs') as HTMLCanvasElement;
+  const { ctx, W, H } = setupCanvas(canvas);
+  const { ink, inv, bg } = stageInk(canvas);
+  const setEq = equation();
+  const setResult = result();
+  let light = isLight(canvas);
+  /** A phone shows the stage at a third of its size, so it gets its own, sparser picture. */
+  let compact = false;
+
+  const ATT = () => (light ? '#2563eb' : '#60a5fa');
+  const FFN = () => (light ? '#db2777' : '#f472b6');
+  const ACC = () => (light ? '#b45309' : '#fbbf24');
+  const nodeColour = (k: number) => (k === 0 ? ATT() : FFN());
+  const pct = (p: number) => (p >= 0.995 ? '99%' : p < 0.005 ? (p > 0 ? '<1%' : '0%') : `${Math.round(p * 100)}%`);
+
+  // ---------- state ----------
+  const S = {
+    prompt: 'paris',
+    /** where the reader reads the list, as a station (0 = the word itself, 24 = the end) */
+    at: END,
+    off: null as Node | null,
+    /** performance.now() when the switched-off layer last changed, for the animation */
+    offAt: -Infinity,
+    hover: null as Node | null,
+    /** The reader's controls are in charge, not the tour's. */
+    mine: false,
+  };
+  /** What the stage shows this frame. `pulse`: how far the layers have written (chapter 2). */
+  type Cur = { id: string; at: number; showAt: number; off: Node | null; offA: number; pulse: number; spark: number };
+  let cur: Cur = { id: 'paris', at: END, showAt: 1, off: null, offA: 0, pulse: END, spark: 1 };
+  let keep = false, shownId = '';
+  type Hit = { kind: 'node'; n: Node; x0: number; y0: number; x1: number; y1: number };
+  let hits: Hit[] = [];
+  let dragging = false;
+
+  // ---------- text ----------
+  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number; halo?: string };
+  const fpx = (size: number) => textPx(canvas, size, compact ? 9.5 : 11, compact ? 3 : 2);
+  const fontOf = (o: TextOpt) => `${o.weight ?? 500} ${fpx(o.size ?? 14)}px ${o.mono ? MONO : SANS}`;
+  function widthOf(s: string, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  /** Draws a label and returns its width. */
+  function put(s: string, x: number, y: number, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    ctx.textAlign = o.align ?? 'left';
+    ctx.textBaseline = 'middle';
+    ctx.globalAlpha *= o.alpha ?? 1;
+    if (o.halo) {
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = o.halo;
+      ctx.strokeText(s, x, y);
+    }
+    ctx.fillStyle = o.colour ?? ink(0.85);
+    ctx.fillText(s, x, y);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  function rr(x: number, y: number, w: number, h: number, r = 5) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, Math.max(0, w), h, r);
+  }
+  const lw = (w: number) => (compact ? w * 2 : w);
+
+  // ---------- layout ----------
+  type Geo = { sentY: number; x0: number; x1: number; sy: number; ay: number; fy: number; numY: number; r: number; spark: [number, number]; cardY: number; endX: number };
+  const DESK: Geo = { sentY: 176, x0: 150, x1: 862, sy: 314, ay: 262, fy: 366, numY: 228, r: 8, spark: [452, 398], cardY: 478, endX: 930 };
+  const PHONE: Geo = { sentY: 120, x0: 120, x1: 820, sy: 276, ay: 212, fy: 340, numY: 166, r: 14, spark: [428, 380], cardY: 452, endX: 912 };
+  let G = DESK;
+  const sx = (s: number) => G.x0 + (s / END) * (G.x1 - G.x0);
+  const nodeXY = (n: Node) => ({ x: sx(stationOf(n)), y: n.k === 0 ? G.ay : G.fy });
+
+  // ---------- the tour ----------
+  const chapters = [
+    { dur: 12, title: 'One list per word', body: 'GPT-2 turns each word into a list of 768 numbers. The lists pass through 12 layers, and the list of the last word comes out as the guess for the next word.' },
+    { dur: 14, title: 'Each layer adds', body: 'Every attention and every feed-forward reads the list, works something out and adds it back. Nothing is replaced: the list at the end is the sum of everything written.' },
+    { dur: 15, title: 'Read it halfway', body: 'The model turns the list into a guess only at the end, but the same step works anywhere. Early on it says “the”, at layer 8 a city, but Rome, and from layer 9 on, Paris.' },
+    { dur: 13, title: 'Remove a layer', body: 'Switch off the feed-forward of layer 6 and ask again. The model still wants a French city, but now it says Nice: part of “Paris” was written by that one layer.' },
+    { dur: Infinity, title: 'Try it', body: 'Pick a sentence. Drag along the list to read it at any layer, and click an attention or a feed-forward to switch it off.' },
+  ];
+  const ABLATE: Node = { l: 5, k: 1 };
+  function tourAt(ch: number, t: number): Cur {
+    const base: Cur = { id: 'paris', at: END, showAt: 0, off: null, offA: 0, pulse: END, spark: 0 };
+    if (ch === 0) return base;
+    if (ch === 1) return { ...base, pulse: lerp(0, END, clamp01((t - 1.5) / 9)) };
+    if (ch === 2) {
+      // sweep along the list, slowing down where Paris arrives
+      const u = clamp01((t - 1.2) / 10.5);
+      const at = u < 0.55 ? lerp(0, 14, u / 0.55) : lerp(14, END, (u - 0.55) / 0.45);
+      return { ...base, at, showAt: beat(t, 0.4, 1.2), spark: beat(t, 0.8, 1.6) };
+    }
+    const offA = beat(t, 2.2, 2.8) - beat(t, 10.2, 10.8);
+    return { ...base, at: END, showAt: 1, spark: 1, off: offA > 0 ? ABLATE : null, offA };
+  }
+  /** How far each node is lit: in chapter 2 the layers write one after the other. */
+  const writtenAmt = (s: number) => clamp01(cur.pulse - s + 1);
+
+  // ---------- chapter 1: every word's list through the model ----------
+  function drawModel(p: Prompt, T: number, tour: boolean, t: number) {
+    const N = p.tokens.length;
+    const top = compact ? 150 : 214, bottom = compact ? 616 : 612;
+    const pitch = Math.min(compact ? 40 : 36, (bottom - top) / N);
+    const ry = (i: number) => top + (i + 0.5) * pitch;
+    const bx0 = compact ? 170 : 186, bx1 = 838, bw = (bx1 - bx0) / LAYERS;
+    const aW = beat(T, 0, 0.8), aL = beat(T, 0.6, 2.2), aB = beat(T, 1.8, 2.8), aA = beat(T, 3.4, 4.6), aG = beat(T, 5, 5.8), aH = beat(T, 6.4, 7.2);
+    const fade = tour ? 1 - beat(t, 11.2, 12) : 1;
+    ctx.save();
+    ctx.globalAlpha = fade;
+    // the 12 layers, each a band across every word
+    for (let l = 0; l < LAYERS; l++) {
+      const x = bx0 + l * bw;
+      ctx.globalAlpha = fade * beat(T, 1.8 + 0.06 * l, 2.4 + 0.06 * l);
+      rr(x + 4, top - 6, bw - 8, bottom - top + 12, 8);
+      ctx.fillStyle = ink(0.035);
+      ctx.fill();
+      ctx.strokeStyle = ink(0.12);
+      ctx.lineWidth = lw(1);
+      ctx.stroke();
+      if (!compact || l % 2 === 0) put(String(l + 1), x + bw / 2, top - 20, { size: 12, align: 'center', colour: ink(0.45) });
+    }
+    ctx.globalAlpha = fade * aB;
+    put('layer', bx0 - 10, top - 20, { size: 12, align: 'right', colour: ink(0.45) });
+    // one line per word, from the word to the end of the model
+    const last = N - 1;
+    for (let i = 0; i < N; i++) {
+      const y = ry(i), mine = i === last;
+      ctx.globalAlpha = fade * aL;
+      ctx.strokeStyle = mine ? withAlpha(ACC(), 0.4 + 0.6 * aH) : ink(0.22);
+      ctx.lineWidth = lw(mine ? 1.5 + 1.5 * aH : 1.5);
+      ctx.beginPath();
+      ctx.moveTo(150, y);
+      ctx.lineTo(lerp(150, bx1, aL), y);
+      ctx.stroke();
+    }
+    // attention moves information between the lists: a few arcs into the last one
+    ctx.globalAlpha = fade * aA;
+    const from = p.tokens.map((w, i) => (/^ [A-Z]/.test(w) || /city|French/.test(w) ? i : -1)).filter((i) => i >= 0 && i < last);
+    const blocks = [3, 6, 8];
+    ctx.strokeStyle = ctx.fillStyle = withAlpha(ATT(), 0.85);
+    ctx.lineWidth = lw(1.4);
+    blocks.forEach((l, b) => {
+      const x = bx0 + (l + 0.5) * bw;
+      for (const i of from.filter((_, k) => k % blocks.length === b || from.length <= 2)) {
+        const y0 = ry(i), y1 = ry(last);
+        ctx.beginPath();
+        ctx.moveTo(x - bw * 0.34, y0);
+        ctx.bezierCurveTo(x + bw * 0.3, y0, x + bw * 0.3, y1 - 24, x, y1 - 6);
+        ctx.stroke();
+        arrow(ctx, x, y1 - 12, x, y1 - 3, lw(6));
+      }
+    });
+    if (!compact) put('attention moves information between the words', bx0 + 3.5 * bw, top + 2 * pitch - 6, { size: 12, colour: ATT(), halo: inv(0.9) });
+    // the words
+    ctx.globalAlpha = fade * aW;
+    const wo: TextOpt = { size: 14, weight: 600, mono: true };
+    for (let i = 0; i < N; i++) {
+      const w = p.tokens[i].replace(/^ /, '·'), y = ry(i), mine = i === last;
+      const tw = widthOf(w, wo) + 16, h = Math.min(pitch - 6, fpx(14) + 12);
+      rr(140 - tw, y - h / 2, tw, h, 6);
+      ctx.fillStyle = bg();
+      ctx.fill();
+      ctx.fillStyle = mine ? withAlpha(ACC(), 0.14 * (0.3 + 0.7 * aH)) : ink(0.05);
+      ctx.fill();
+      ctx.strokeStyle = mine ? withAlpha(ACC(), 0.3 + 0.6 * aH) : ink(0.22);
+      ctx.lineWidth = lw(1.1);
+      ctx.stroke();
+      put(w, 140 - tw / 2, y, { ...wo, align: 'center', colour: ink(0.88) });
+    }
+    // out of the end: the guess
+    ctx.globalAlpha = fade * aG;
+    const y = ry(last), ans = clean(p.answer);
+    const gw = Math.max(widthOf(ans, { size: 16, weight: 700, mono: true }) + 26, 70), gh = fpx(16) + 14;
+    ctx.strokeStyle = ctx.fillStyle = ACC();
+    ctx.lineWidth = lw(2);
+    arrow(ctx, bx1, y, G.endX - gw / 2 - 4, y, lw(8));
+    rr(G.endX - gw / 2, y - gh / 2, gw, gh, 8);
+    ctx.fillStyle = withAlpha(ACC(), 0.14);
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(ACC(), 0.7);
+    ctx.lineWidth = lw(1.4);
+    ctx.stroke();
+    put(ans, G.endX, y, { size: 16, weight: 700, mono: true, align: 'center', colour: ACC() });
+    put('next word', G.endX, y - gh / 2 - fpx(12), { size: 12, align: 'center', colour: ink(0.55) });
+    ctx.globalAlpha = fade * aH;
+    if (!compact) put('this list is the residual stream of “of”: the rest of the page follows it', bx0 + 5, ry(last) + Math.min(28, pitch * 0.75), { size: 13, weight: 600, colour: ACC(), halo: inv(0.9) });
+    ctx.restore();
+  }
+
+  // ---------- the sentence, with the guess at the marker in its blank ----------
+  function drawSentence(p: Prompt, guess: string, a: number) {
+    const o: TextOpt = { size: compact ? 15 : 17, weight: 500 }, ob: TextOpt = { ...o, weight: 700, mono: true, colour: ACC() };
+    const text = p.text;
+    const bw = Math.max(widthOf(guess || 'Paris', ob) + 16, compact ? 110 : 80);
+    const tw = widthOf(text, o) + 10;
+    let x = 500 - (tw + bw) / 2;
+    if (x < 24) x = 24;
+    put(text, x, G.sentY, { ...o, colour: ink(0.88) });
+    const bx = x + tw;
+    ctx.fillStyle = withAlpha(ACC(), 0.55);
+    ctx.fillRect(bx, G.sentY + fpx(o.size!) * 0.62, bw, lw(2));
+    if (guess) put(guess, bx + bw / 2, G.sentY, { ...ob, align: 'center', alpha: a });
+  }
+
+  // ---------- the stream, with its attentions above and feed-forwards below ----------
+  function drawStream(p: Prompt, ch: number, T: number) {
+    const showNodes = ch === 1 ? beat(T, 0, 0.8) : 1;
+    const maxSize = Math.max(...p.size);
+    const maxW = Math.max(...p.writes.flat());
+    const half = (s: number) => lw(2.5) + (compact ? 14 : 9) * Math.sqrt(p.size[s] / maxSize);
+    const reach = ch === 1 ? cur.pulse : END;
+    // the band: as thick as the list is long, growing as the layers add to it
+    ctx.save();
+    ctx.globalAlpha = showNodes;
+    ctx.beginPath();
+    const steps = Math.max(0, Math.min(END, reach));
+    const pts: [number, number][] = [];
+    for (let s = 0; s <= Math.ceil(steps); s++) pts.push([sx(Math.min(s, steps)), half(Math.min(END, Math.round(Math.min(s, steps))))]);
+    pts.forEach(([x, h], i) => (i ? ctx.lineTo(x, G.sy - h) : ctx.moveTo(x, G.sy - h)));
+    for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][0], G.sy + pts[i][1]);
+    ctx.closePath();
+    ctx.fillStyle = ink(light ? 0.12 : 0.16);
+    ctx.fill();
+    // the rest of the road, not yet travelled
+    if (steps < END) {
+      ctx.strokeStyle = ink(0.12);
+      ctx.setLineDash(compact ? [10, 8] : [4, 5]);
+      ctx.lineWidth = lw(1.2);
+      ctx.beginPath();
+      ctx.moveTo(sx(steps), G.sy);
+      ctx.lineTo(sx(END), G.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // the word at the start
+    const w = p.tokens[p.tokens.length - 1].replace(/^ /, '·'), wo: TextOpt = { size: 15, weight: 600, mono: true };
+    const tw = widthOf(w, wo) + 18, th = fpx(15) + 14;
+    rr(G.x0 - 16 - tw, G.sy - th / 2, tw, th, 7);
+    ctx.fillStyle = withAlpha(ACC(), 0.12);
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(ACC(), 0.6);
+    ctx.lineWidth = lw(1.2);
+    ctx.stroke();
+    put(w, G.x0 - 16 - tw / 2, G.sy, { ...wo, align: 'center', colour: ink(0.9) });
+    if (!compact) put('last word', G.x0 - 16 - tw / 2, G.sy + th / 2 + 12, { size: 11, align: 'center', colour: ink(0.45) });
+    // row labels and layer numbers
+    if (!compact) {
+      put('attention', G.x0 - 18, G.ay, { size: 12, weight: 600, align: 'right', colour: ATT() });
+      put('feed-forward', G.x0 - 18, G.fy, { size: 12, weight: 600, align: 'right', colour: FFN() });
+    }
+    put('layer', compact ? G.x0 - 18 : G.x0 - 18, G.numY, { size: 11, align: 'right', colour: ink(0.4) });
+    for (let l = 0; l < LAYERS; l++) {
+      if (compact && l % 2 === 1 && l !== LAYERS - 1) continue;
+      put(String(l + 1), (sx(2 * l + 1) + sx(2 * l + 2)) / 2, G.numY, { size: 11, align: 'center', colour: ink(0.45) });
+    }
+    // the nodes: each joined to the list by a line as thick as what it adds
+    hits = [];
+    for (let l = 0; l < LAYERS; l++) {
+      for (const k of [0, 1] as const) {
+        const n: Node = { l, k }, s = stationOf(n), { x, y } = nodeXY(n);
+        const off = sameNode(n, cur.off) ? cur.offA : 0;
+        const lit = ch === 1 ? writtenAmt(s) : 1;
+        const hov = sameNode(n, S.hover);
+        const col = nodeColour(k), wr = p.writes[l][k] / maxW;
+        const edge = k === 0 ? G.sy - half(s) : G.sy + half(s);
+        ctx.globalAlpha = showNodes * (1 - 0.75 * off);
+        // what it adds flows back into the list
+        ctx.strokeStyle = withAlpha(col, 0.25 + 0.55 * lit);
+        ctx.lineWidth = lw(0.8) + (compact ? 9 : 5.5) * wr * lit;
+        ctx.beginPath();
+        ctx.moveTo(x, y + (k === 0 ? G.r : -G.r));
+        ctx.lineTo(x, edge);
+        ctx.stroke();
+        // a pulse running down the line as it writes
+        if (ch === 1 && lit > 0 && lit < 1) {
+          const py = lerp(y, edge, lit);
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(x, py, lw(3.5), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, G.r + (hov ? lw(2) : 0), 0, Math.PI * 2);
+        ctx.fillStyle = bg();
+        ctx.fill();
+        ctx.fillStyle = withAlpha(col, 0.15 + 0.6 * lit);
+        ctx.fill();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = lw(hov ? 2 : 1.3);
+        ctx.stroke();
+        ctx.globalAlpha = showNodes;
+        if (off > 0) {
+          // switched off: a cross over it
+          const c = G.r * 1.25 * ease(off);
+          ctx.strokeStyle = ink(0.85);
+          ctx.lineWidth = lw(2.2);
+          ctx.beginPath();
+          ctx.moveTo(x - c, y - c);
+          ctx.lineTo(x + c, y + c);
+          ctx.moveTo(x + c, y - c);
+          ctx.lineTo(x - c, y + c);
+          ctx.stroke();
+        }
+        const pad = compact ? 6 : 5;
+        hits.push({ kind: 'node', n, x0: x - G.r - pad, y0: y - G.r - pad, x1: x + G.r + pad, y1: y + G.r + pad });
+      }
+    }
+    ctx.restore();
+  }
+
+  // ---------- chapter 2: everything written so far ----------
+  function drawSum(p: Prompt) {
+    const parts: { v: number; col: string; s: number }[] = [{ v: p.size[0], col: ACC(), s: 0 }];
+    p.writes.forEach(([a, f], l) => {
+      parts.push({ v: a, col: ATT(), s: 2 * l + 1 });
+      parts.push({ v: f, col: FFN(), s: 2 * l + 2 });
+    });
+    const total = parts.reduce((a, b) => a + b.v, 0);
+    const x0 = G.x0, len = G.x1 - G.x0, y = G.cardY + (compact ? 34 : 26), h = compact ? 26 : 16;
+    put('everything written into the list so far', x0, y - (compact ? 30 : 20), { size: 13, colour: ink(0.6) });
+    rr(x0, y, len, h, h / 2);
+    ctx.fillStyle = ink(0.06);
+    ctx.fill();
+    ctx.save();
+    rr(x0, y, len, h, h / 2);
+    ctx.clip();
+    let x = x0;
+    for (const q of parts) {
+      const a = writtenAmt(q.s);
+      if (q.s > 0 && a <= 0) break;
+      const w = (len * q.v) / total * (q.s === 0 ? 1 : a);
+      ctx.fillStyle = withAlpha(q.col, 0.85);
+      ctx.fillRect(x, y, Math.max(0, w - 1), h);
+      x += w;
+    }
+    ctx.restore();
+    const ky = y + h + (compact ? 30 : 22);
+    let kx = x0;
+    for (const [label, col] of [['the word itself', ACC()], ['attention', ATT()], ['feed-forward', FFN()]] as const) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(kx + lw(5), ky, lw(5), 0, Math.PI * 2);
+      ctx.fill();
+      kx += lw(14) + put(label, kx + lw(14), ky, { size: 12, colour: ink(0.6) }) + (compact ? 30 : 22);
+    }
+  }
+
+  // ---------- the curve: the final answer's chance along the list ----------
+  function drawSpark(p: Prompt, a: number) {
+    if (a <= 0) return;
+    const [y0, y1] = G.spark, ans = clean(p.answer);
+    const yv = (v: number) => lerp(y0, y1, v);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = ink(0.12);
+    ctx.lineWidth = lw(1);
+    ctx.beginPath();
+    ctx.moveTo(G.x0, y0);
+    ctx.lineTo(G.x1, y0);
+    ctx.stroke();
+    if (!compact) put(`chance of “${ans}”`, G.x0 - 18, (y0 + y1) / 2, { size: 12, weight: 600, align: 'right', colour: ACC() });
+    else put(`“${ans}”`, G.x0 - 18, (y0 + y1) / 2, { size: 12, weight: 600, align: 'right', colour: ACC() });
+    const line = (off: Node | null, colour: string, dash: number[], width: number, k: number) => {
+      ctx.strokeStyle = colour;
+      ctx.setLineDash(dash);
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      for (let s = 0; s <= END; s++) {
+        const v = lerp(p.reads[s].ans, p.read(s, off).ans, k);
+        s ? ctx.lineTo(sx(s), yv(v)) : ctx.moveTo(sx(s), yv(v));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    if (cur.off && cur.offA > 0) {
+      line(null, withAlpha(ACC(), 0.45), compact ? [8, 8] : [4, 4], lw(1.4), 0);
+      line(cur.off, ACC(), [], lw(2.2), cur.offA);
+    } else line(null, ACC(), [], lw(2.2), 0);
+    // the share at the end
+    const last = p.read(END, cur.offA > 0.5 ? cur.off : null).ans;
+    put(pct(last), G.x1 + 10, yv(last), { size: 12, mono: true, weight: 600, colour: ACC() });
+    ctx.restore();
+  }
+
+  // ---------- the marker on the list, and what it reads there ----------
+  function readingAt(p: Prompt, at: number): Reading {
+    const s = Math.round(at);
+    return p.read(s, cur.offA > 0.5 ? cur.off : null);
+  }
+  function drawMarker(p: Prompt, a: number) {
+    if (a <= 0) return;
+    const s = Math.round(cur.at), x = sx(cur.at), r = readingAt(p, cur.at);
+    const ans = p.answer;
+    ctx.save();
+    ctx.globalAlpha = a;
+    // a line through the stream at the reading point
+    ctx.strokeStyle = ink(0.75);
+    ctx.lineWidth = lw(1.5);
+    ctx.beginPath();
+    ctx.moveTo(x, G.ay - G.r - lw(14));
+    ctx.lineTo(x, G.cardY - 4);
+    ctx.stroke();
+    ctx.fillStyle = ink(0.9);
+    ctx.beginPath();
+    ctx.arc(x, G.sy, lw(5.5), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = inv(0.9);
+    ctx.lineWidth = lw(2);
+    ctx.stroke();
+    // the card
+    const rh = compact ? fpx(14) + 14 : 23, cw = compact ? 400 : 268;
+    // the final answer always has a row: the last one, when it is not among the top guesses
+    let top: { word: string; p: number; rank?: number }[] = r.top.slice(0, compact ? 3 : 5);
+    if (!top.some((g) => clean(g.word) === clean(ans))) top = [...top.slice(0, top.length - 1), { word: ans, p: r.ans, rank: r.rank }];
+    const rows = top.length;
+    const head = compact
+      ? s === 0 ? 'the word itself' : s === END ? 'the end' : `after ${stationName(s)}`
+      : s === 0 ? 'reading the word itself' : s === END ? 'reading the end of the model' : `reading after ${stationName(s)}`;
+    const ch = fpx(12) + 18 + rows * rh + 6;
+    const cx = Math.max(16, Math.min(W - 16 - cw, x - cw / 2));
+    const cy = G.cardY;
+    rr(cx, cy, cw, ch, 10);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = ink(0.04);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.22);
+    ctx.lineWidth = lw(1);
+    ctx.stroke();
+    put(head, cx + 12, cy + fpx(12) / 2 + 10, { size: 12, weight: 600, colour: ink(0.6) });
+    const max = Math.max(0.2, top[0]?.p ?? 0);
+    const wordW = compact ? 120 : 92, barX = cx + 14 + wordW, barW = cw - wordW - (compact ? 90 : 66);
+    top.forEach((g, k) => {
+      const y = cy + fpx(12) + 18 + (k + 0.5) * rh, isAns = clean(g.word) === clean(ans);
+      put(clean(g.word), barX - 10, y, { size: 13, mono: true, weight: isAns ? 700 : 500, align: 'right', colour: isAns ? ACC() : ink(0.82) });
+      rr(barX, y - lw(4.5), barW, lw(9), lw(4.5));
+      ctx.fillStyle = ink(0.07);
+      ctx.fill();
+      rr(barX, y - lw(4.5), Math.max(lw(3), (barW * g.p) / max), lw(9), lw(4.5));
+      ctx.fillStyle = isAns ? ACC() : ink(0.5);
+      ctx.fill();
+      put(g.rank && g.rank > 1 && k === rows - 1 && !compact ? `#${g.rank.toLocaleString('en')}` : pct(g.p), cx + cw - 12, y, { size: 12, mono: true, align: 'right', colour: ink(isAns ? 0.9 : 0.55) });
+      if (isAns && k === rows - 1 && k > 0 && top[k - 1].p > g.p + 1e-9 && g.rank !== k + 1) {
+        // a gap before it: it is further down the list than it looks
+        ctx.strokeStyle = ink(0.15);
+        ctx.setLineDash([2, 3]);
+        ctx.lineWidth = lw(1);
+        ctx.beginPath();
+        ctx.moveTo(cx + 12, y - rh / 2);
+        ctx.lineTo(cx + cw - 12, y - rh / 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    });
+    ctx.restore();
+  }
+
+  // ---------- the end of the stream: the guess ----------
+  function drawEnd(p: Prompt, a: number) {
+    const r = p.read(END, cur.offA > 0.5 ? cur.off : null), g = clean(r.top[0].word), isAns = clean(r.top[0].word) === clean(p.answer);
+    const o: TextOpt = { size: 15, weight: 700, mono: true };
+    const gw = Math.max(widthOf(g, o) + 22, compact ? 110 : 64), gh = fpx(15) + 14;
+    const col = isAns ? ACC() : ink(0.85);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = ctx.fillStyle = ink(0.4);
+    ctx.lineWidth = lw(1.5);
+    arrow(ctx, G.x1 + 4, G.sy, G.endX - gw / 2 - 4, G.sy, lw(7));
+    rr(G.endX - gw / 2, G.sy - gh / 2, gw, gh, 8);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = withAlpha(isAns ? ACC() : ink(1), isAns ? 0.14 : 0.08);
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(col, 0.7);
+    ctx.lineWidth = lw(1.4);
+    ctx.stroke();
+    put(g, G.endX, G.sy, { ...o, align: 'center', colour: col });
+    put(pct(r.top[0].p), G.endX, G.sy + gh / 2 + fpx(12) * 0.9, { size: 12, mono: true, align: 'center', colour: ink(0.55) });
+    if (!compact) put('guess', G.endX, G.sy - gh / 2 - fpx(12) * 0.9, { size: 12, align: 'center', colour: ink(0.5) });
+    ctx.restore();
+  }
+
+  // ---------- result strip and equation ----------
+  function panelText(p: Prompt, ch: number) {
+    const s = Math.round(cur.at), off = cur.offA > 0.5 ? cur.off : null;
+    const r = ch === 1 ? p.reads[END] : p.read(s, off), top = r.top[0];
+    const where = ch === 1 || s === END ? 'at the end of the model' : s === 0 ? 'reading the word itself' : `after ${stationName(s)}`;
+    const ans = clean(p.answer);
+    setResult({
+      value: `${clean(top.word)} ${pct(top.p)}`,
+      colour: clean(top.word) === clean(p.answer) ? ACC() : '',
+      status: off ? `${where} · ${stationName(stationOf(off))} switched off` : where,
+      note: off
+        ? `With that layer switched off, “${ans}” gets ${pct(p.read(END, off).ans)} at the end instead of ${pct(p.reads[END].ans)}.`
+        : s < settlesAt(p)
+          ? `Not settled yet: “${ans}” becomes the top guess at ${stationName(settlesAt(p))} and stays there.`
+          : `From ${stationName(settlesAt(p))} on, the top guess stays “${ans}”.`,
+    });
+    const layer = s === 0 ? 0 : Math.floor((s - 1) / 2) + 1;
+    const live: (string | [string, string])[] =
+      s === 0
+        ? ['x = \\text{the word itself}']
+        : [
+            'x = \\text{word}',
+            [`+ \\textstyle\\sum_{\\ell \\le ${layer}}a_\\ell`, ATT()],
+            ...((s - 1) % 2 === 0 && layer === 1 ? [] : [[`+ \\textstyle\\sum_{\\ell \\le ${(s - 1) % 2 === 0 ? layer - 1 : layer}}f_\\ell`, FFN()] as [string, string]]),
+          ];
+    live.push(`\\quad P(\\text{${ans.replace(/[\\{}$&#^_%~]/g, '')}}) = ${Math.round(r.ans * 100)}\\%`);
+    setEq({
+      rule: [
+        'x \\leftarrow x +',
+        ['a_\\ell(x)', ATT()],
+        ',\\quad x \\leftarrow x +',
+        ['f_\\ell(x)', FFN()],
+        ',\\quad \\text{guess} = \\mathrm{softmax}(W_U\\,\\mathrm{LN}(x))',
+      ],
+      live,
+    });
+  }
+
+  // ---------- controls ----------
+  /** The reader takes over from where the tour was. */
+  function adopt() {
+    if (S.mine) return;
+    S.prompt = cur.id;
+    S.at = Math.round(cur.at);
+    S.off = cur.offA > 0.5 ? cur.off : null;
+    S.offAt = -Infinity;
+    S.mine = true;
+  }
+  function resetControls() {
+    S.off = null;
+    S.offAt = -Infinity;
+    S.at = END;
+  }
+  function toExplore() {
+    if (st.chapter() === LAST) return;
+    adopt();
+    keep = true;
+    st.go(LAST);
+  }
+  const prompts = segmented('prompt', (id) => {
+    adopt();
+    S.prompt = id;
+  });
+
+  const st = story({
+    chapters,
+    enter(i) {
+      if (i === LAST) {
+        if (!keep) {
+          resetControls();
+          S.prompt = 'paris';
+        }
+        keep = false;
+        S.mine = true;
+      } else {
+        S.mine = false;
+        resetControls();
+      }
+    },
+    relevant: (i) => (i === LAST ? null : ['prompt']),
+    frame,
+  });
+
+  // ---------- loop ----------
+  function frame(ch: number, t: number) {
+    light = isLight(canvas);
+    compact = isCompact(canvas);
+    G = compact ? PHONE : DESK;
+    const now = performance.now();
+    const user = ch === LAST || st.manual();
+    if (user) adopt();
+    else if (S.mine) {
+      S.mine = false;
+      resetControls();
+    }
+    if (user) {
+      const u = ease((now - S.offAt) / 450);
+      cur = { id: S.prompt, at: S.at, showAt: ch === 1 ? 0 : 1, off: S.off, offA: S.off ? u : 0, pulse: END, spark: ch === 1 ? 0 : 1 };
+    } else cur = tourAt(ch, t);
+    if (cur.id !== shownId) {
+      shownId = cur.id;
+      prompts.select(cur.id);
+    }
+    const p = promptById(cur.id), T = user ? 99 : t;
+    ctx.clearRect(0, 0, W, H);
+    headline(ctx, ink, {
+      index: ch, count: chapters.length, title: chapters[ch].title, body: chapters[ch].body,
+      t: user ? Math.max(t, 2) : t, width: 660, manual: ch !== LAST && st.manual(), accent: ACC(),
+    });
+    if (ch === 0) {
+      hits = [];
+      drawModel(p, T, !user, t);
+      panelText(p, 1);
+      return;
+    }
+    const r = ch === 1 ? (cur.pulse >= END ? p.reads[END] : null) : readingAt(p, cur.at);
+    drawSentence(p, r ? clean(r.top[0].word) : '', r ? 1 : 0);
+    drawStream(p, ch, T);
+    if (ch === 1) {
+      drawSum(p);
+      drawEnd(p, beat(cur.pulse, END - 0.5, END));
+    } else {
+      drawSpark(p, cur.spark);
+      drawEnd(p, 1);
+      drawMarker(p, cur.showAt);
+    }
+    // the node under the pointer, named
+    if (S.hover && ch !== 1) {
+      const { x, y } = nodeXY(S.hover), on = !sameNode(S.hover, cur.off);
+      const label = `${stationName(stationOf(S.hover))} · click to switch ${on ? 'off' : 'back on'}`;
+      put(label, Math.max(20 + widthOf(label, { size: 12 }) / 2, Math.min(W - 20 - widthOf(label, { size: 12 }) / 2, x)), S.hover.k === 0 ? y - G.r - fpx(12) : y + G.r + fpx(12), { size: 12, weight: 600, align: 'center', colour: ink(0.9), halo: inv(0.95) });
+    }
+    panelText(p, ch);
+  }
+
+  // ---------- pointer ----------
+  const local = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  };
+  const hitAt = (q: { x: number; y: number }) => hits.find((h) => q.x >= h.x0 && q.x < h.x1 && q.y >= h.y0 && q.y < h.y1);
+  /** On the list, between the attentions and the curve, the pointer moves the marker. */
+  const onStream = (q: { x: number; y: number }) => st.chapter() !== 0 && q.x >= G.x0 - 20 && q.x <= G.x1 + 20 && q.y >= G.numY - 10 && q.y <= G.spark[0] + 20;
+  const stationAt = (x: number) => Math.max(0, Math.min(END, Math.round(((x - G.x0) / (G.x1 - G.x0)) * END)));
+  function toggle(n: Node) {
+    S.off = sameNode(n, S.off) ? null : n;
+    S.offAt = performance.now();
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    const q = local(e), h = hitAt(q);
+    if (h) {
+      adopt();
+      toggle(h.n);
+      toExplore();
+      return;
+    }
+    if (!onStream(q)) return;
+    adopt();
+    S.at = stationAt(q.x);
+    canvas.setPointerCapture(e.pointerId);
+    dragging = true;
+    toExplore();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const q = local(e);
+    if (dragging) {
+      S.at = stationAt(q.x);
+      return;
+    }
+    const h = hitAt(q);
+    S.hover = h ? h.n : null;
+    canvas.style.cursor = h ? 'pointer' : onStream(q) ? 'ew-resize' : '';
+  });
+  const release = () => { dragging = false; };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => { S.hover = null; });
+
+  // ---------- show me ----------
+  function scene(o: { id: string; at?: number; off?: Node | null }) {
+    S.prompt = o.id;
+    S.at = o.at ?? END;
+    S.off = o.off ?? null;
+    S.offAt = S.off ? performance.now() : -Infinity;
+    S.mine = true;
+    keep = true;
+    st.go(LAST);
+  }
+  const replay = (ch: number) => { st.go(ch); st.play(true); };
+  tries({
+    where: () => replay(0),
+    adds: () => replay(1),
+    lens: () => scene({ id: 'paris', at: 16 }),
+    york: () => scene({ id: 'york', at: 2 }),
+    nice: () => scene({ id: 'paris', off: ABLATE }),
+    names: () => scene({ id: 'names', at: 19 }),
+    first: () => scene({ id: 'paris', off: { l: 0, k: 1 } }),
+  });
+
+  st.start();
+</script>

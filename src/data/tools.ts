@@ -673,6 +673,14 @@ export const AREAS: Area[] = [
         status: 'live',
       },
       {
+        slug: 'next-token-prediction',
+        title: 'Next-Token Prediction',
+        description:
+          "A language model learns from one task: guess the next word, and pay for the surprise. Put the words on a ring and the guess is a point among them, every lesson a pull toward the word that came. Where the pulls balance, the chances match the text.",
+        href: '/simulations/generative-ai/next-token-prediction',
+        status: 'live',
+      },
+      {
         slug: 'autoregressive',
         title: 'Autoregressive Models',
         description:

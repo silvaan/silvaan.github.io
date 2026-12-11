@@ -1,0 +1,666 @@
+---
+import SimLayout from '../../../layouts/SimLayout.astro';
+import Seg from '../../../components/sim/Seg.astro';
+import Transport from '../../../components/sim/Transport.astro';
+import Actions from '../../../components/sim/Actions.astro';
+import Result from '../../../components/sim/Result.astro';
+import Caption from '../../../components/sim/Caption.astro';
+import Try from '../../../components/sim/Try.astro';
+import Predict from '../../../components/sim/Predict.astro';
+import { CONTEXTS } from '../../../lib/next-token';
+---
+
+<SimLayout
+  areaSlug="generative-ai"
+  title="Next-Token Prediction"
+  description="A language model learns from one task: guess the next word, then pay for how surprised it was by the word that really came. Put the words on a ring and the guess becomes a point among them, and every lesson a pull toward what came. Where the pulls balance, the chances match the text."
+  shortcuts={['run', 'reset', 'fullscreen']}
+>
+  <div class="sim">
+    <div class="sim-view">
+      <div class="sim-stage">
+        <canvas
+          id="ntp"
+          width="1000"
+          height="640"
+          role="img"
+          aria-label="Eight words sit on a ring. The model's guess is a point inside the ring, joined to every word by a line as thick as that word's chance. The words that came next in the training text pull the guess toward them with an arrow, and the guess slides until the pulls balance. Beside the ring, the sentence, the words that came after it, and what the guess costs."
+        ></canvas>
+      </div>
+      <Caption hint="Drag the guess · click a word to add it to the text · Run lets the text pull" />
+      <Result label="The model's guess" />
+    </div>
+
+    <div class="sim-panel">
+      <Seg
+        id="ch"
+        label="Chapter"
+        attr="c"
+        options={[
+          { value: '0', label: '1 · The guess' },
+          { value: '1', label: '2 · The cost' },
+          { value: '2', label: '3 · The pull' },
+          { value: '3', label: '4 · Balance' },
+          { value: '4', label: '5 · Try it' },
+        ]}
+      />
+      <Transport>
+        <button type="button" class="btn ghost" id="next">Next chapter →</button>
+      </Transport>
+      <Seg id="context" label="Sentence" options={CONTEXTS.map((c) => ({ value: c.id, label: `${c.text} …` }))} />
+      <Actions>
+        <button type="button" class="btn ghost" id="forget">Forget everything</button>
+        <button type="button" class="btn ghost" id="clear">Clear the text</button>
+      </Actions>
+    </div>
+  </div>
+
+  <Fragment slot="observe">
+    <li>
+      The guess is the balance point of the words, each pulling with its chance. Move it toward a word and that word's
+      chance grows. In the middle, every word gets 1 in 8: the model knows nothing yet. <Try id="blind" label="Play it" />
+    </li>
+    <li>
+      When the real word comes, the model pays <b>−ln p</b> of it: nothing if it gave it 100%, 0.69 at 50%, 2.08 at 1 in
+      8, 4.6 at 1%. This is the surprise of <a href="/simulations/statistics/information-entropy">information theory</a>,
+      and its average over the text is the <b>loss</b>. <Try id="cost" label="Play it" />
+    </li>
+    <li>
+      The lesson is an arrow: from where the model expected to land, to the word that came. That is not a picture of
+      the maths, it is the maths: the gradient of −ln p is exactly <b>guess − word</b>. Training follows it, so the
+      guess slides toward the word and the cost falls. <Try id="pull" label="Play it" />
+    </li>
+    <li>
+      <Predict
+        q="The text says “milk” three times and “water” once after “the cat drinks”. Where does training leave the guess?"
+        options={['On milk, the word that came most', 'Three quarters of the way from water to milk']}
+        answer={1}
+        run="balance"
+      >
+        Each word pulls in proportion to how often it came, and the guess stops where the pulls cancel: on the average
+        of what came. There the chances are 75% and 25%, the same as the text. The model learns the odds, not one
+        answer. <Try id="balance" />
+      </Predict>
+    </li>
+    <li>
+      The cost then stays at 0.56, not zero. That floor is the uncertainty of the text itself, its entropy, and how far
+      a model sits above it is its <a href="/simulations/statistics/kl-divergence">KL divergence</a> from the text.
+      When only “fish” ever comes, the floor is zero, and the guess keeps creeping toward fish, ever more sure, without
+      quite arriving. <Try id="sure" />
+    </li>
+    <li>
+      Add words yourself: click “meat” and “bone” once each and the guess settles halfway between them, 50% each. Try
+      three words that are not neighbours: with only two directions to point in, the model cannot give every mix
+      exactly, which is one reason real models use hundreds. <Try id="mix" />
+    </li>
+    <li>
+      In a real model each word's point is its row of the output matrix, in 768 or more directions, and the guess comes
+      from h, the last vector the <a href="/simulations/deep-learning/attention">transformer</a> computes for that
+      position. The arrow does not stop at h: <a href="/simulations/deep-learning/backpropagation">backpropagation</a>
+      carries it into every weight below. Writing text is then the same guess run forward, one word at a time (see
+      <a href="/simulations/generative-ai/autoregressive">autoregressive models</a>).
+    </li>
+  </Fragment>
+</SimLayout>
+
+<script>
+  import { setupCanvas, isCompact, textPx } from '../../../lib/sim';
+  import { equation } from '../../../lib/equation';
+  import { stageInk, fixed, arrow } from '../../../lib/draw';
+  import { result, tries, el, segmented } from '../../../lib/panel';
+  import { story, headline, withAlpha, isLight, beat, lerp, glows } from '../../../lib/story';
+  import { WORDS, V, U, CONTEXTS, idx, probs, invert, inside, targetOf, costOf, floorOf, total } from '../../../lib/next-token';
+  import type { Counts, P2 } from '../../../lib/next-token';
+
+  // Next-token prediction told as geometry: the words on a ring, the guess as
+  // their balance point, the cost −ln p, the gradient as the arrow from the
+  // guess to the word that came, and the guess settling on the average of
+  // what came. Then the reader's turn.
+  const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+  const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
+  const LAST = 4, LN8 = Math.log(8);
+
+  const canvas = el('ntp') as HTMLCanvasElement;
+  const { ctx, W } = setupCanvas(canvas);
+  const { ink, inv } = stageInk(canvas);
+  const setEq = equation();
+  const setResult = result();
+  const glow = glows();
+  let light = isLight(canvas);
+  let compact = false;
+
+  const ACC = () => (light ? '#b45309' : '#fbbf24');
+  const TRUE = () => (light ? '#0d9488' : '#5eead4');
+  const WORD = () => (light ? '#4f5bd5' : '#a5b4fc');
+
+  // ---------- text ----------
+  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number; halo?: string };
+  const fpx = (size: number) => textPx(canvas, size, compact ? 9.5 : 11, compact ? 3 : 2);
+  const fontOf = (o: TextOpt) => `${o.weight ?? 500} ${fpx(o.size ?? 14)}px ${o.mono ? MONO : SANS}`;
+  function widthOf(s: string, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  function put(s: string, x: number, y: number, o: TextOpt = {}) {
+    ctx.save();
+    ctx.font = fontOf(o);
+    ctx.textAlign = o.align ?? 'left';
+    ctx.textBaseline = 'middle';
+    ctx.globalAlpha *= o.alpha ?? 1;
+    if (o.halo) {
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = o.halo;
+      ctx.strokeText(s, x, y);
+    }
+    ctx.fillStyle = o.colour ?? ink(0.85);
+    ctx.fillText(s, x, y);
+    const w = ctx.measureText(s).width;
+    ctx.restore();
+    return w;
+  }
+  function rr(x: number, y: number, w: number, h: number, r = 5) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, Math.max(0, w), h, r);
+  }
+  const pct = (p: number) => (p >= 0.995 ? '99%' : p >= 0.1 ? `${Math.round(p * 100)}%` : `${(p * 100).toFixed(p >= 0.01 ? 1 : 0)}%`);
+
+  /** A chance as −ln reads it: three places when it is small, so 1 in 8 shows as 0.125. */
+  const lnArg = (q: number) => fixed(q, q < 0.2 ? 3 : 2);
+
+  // ---------- layout ----------
+  type Geo = { C: P2; R: number; lab: number; panel: boolean };
+  const DESK: Geo = { C: [724, 386], R: 178, lab: 30, panel: true };
+  const PHONE: Geo = { C: [500, 376], R: 146, lab: 44, panel: false };
+  let G = DESK;
+  const sx = (m: P2): P2 => [G.C[0] + m[0] * G.R, G.C[1] - m[1] * G.R];
+  const fromScreen = (x: number, y: number): P2 => [(x - G.C[0]) / G.R, (G.C[1] - y) / G.R];
+
+  // ---------- what the stage shows ----------
+  type View = {
+    ctxId: string;
+    counts: Counts;
+    m: P2;
+    /** how far the words have appeared, one by one */
+    words: number[];
+    springs: number;
+    /** the words that came are shown, and what they cost */
+    reveal: number;
+    costA: number;
+    /** the pull: the arrow from the guess to the average of what came, and its parts */
+    arrow: number;
+    parts: number;
+    target: number;
+    trail: P2[];
+  };
+
+  // ---------- the tour ----------
+  const chapters = [
+    { dur: 13, title: 'The guess is a point', body: 'Put the words on a ring. The model’s guess for the next word is a point inside it: the balance of all the words, each pulling with its chance. The closer the guess, the bigger the chance. In the middle, every word gets 1 in 8.' },
+    { dur: 11, title: 'The text answers', body: 'The training text says the next word was “milk”. The model gave it 1 chance in 8, so it pays −ln(1/8) = 2.08. The arrow from its guess to “milk” is the lesson.' },
+    { dur: 12, title: 'Learning is a pull', body: 'Training moves the guess along the arrow. The chance of milk grows, the cost falls toward zero, and the arrow shrinks as the guess nears the word that came.' },
+    { dur: 18, title: 'Where the pulls balance', body: 'Now the text says “milk” three times and “water” once. Each pulls in proportion. The guess stops where the pulls cancel, three quarters of the way to milk, and the chances become 75% and 25%: the odds of the text.' },
+    { dur: Infinity, title: 'Try it', body: 'Drag the guess, click a word to add it to the text, or pick another sentence. Run lets the text pull the guess to the average of what came.' },
+  ];
+  const ORIGIN: P2 = [0, 0];
+  /** The guess sliding from `a` to the target, starting at `t0`. */
+  const slide = (a: P2, T: P2, t: number, t0: number, k: number): P2 => {
+    const e = Math.exp(-k * Math.max(0, t - t0));
+    return [T[0] + (a[0] - T[0]) * e, T[1] + (a[1] - T[1]) * e];
+  };
+  function pathOf(a: P2, T: P2, t: number, t0: number, k: number) {
+    const out: P2[] = [];
+    if (t <= t0) return out;
+    for (let s = 0; s <= 40; s++) out.push(slide(a, T, t0 + ((t - t0) * s) / 40, t0, k));
+    return out;
+  }
+  function tourAt(ch: number, t: number): View {
+    const all = WORDS.map(() => 1);
+    if (ch === 0) {
+      const wat = U[idx('water')], u = beat(t, 4.5, 6.8) - beat(t, 9, 11.2);
+      return {
+        ctxId: 'drinks', counts: {}, m: [wat[0] * 0.8 * u, wat[1] * 0.8 * u],
+        words: WORDS.map((_, k) => beat(t, 0.2 + 0.12 * k, 0.7 + 0.12 * k)), springs: beat(t, 1.6, 2.6),
+        reveal: 0, costA: 0, arrow: 0, parts: 0, target: 0, trail: [],
+      };
+    }
+    if (ch === 1) {
+      return {
+        ctxId: 'drinks', counts: { milk: 1 }, m: ORIGIN, words: all, springs: 1,
+        reveal: beat(t, 1, 1.8), costA: beat(t, 2.6, 3.4), arrow: beat(t, 4.6, 6), parts: 0, target: 0, trail: [],
+      };
+    }
+    if (ch === 2) {
+      const T = targetOf({ milk: 1 })!;
+      return {
+        ctxId: 'drinks', counts: { milk: 1 }, m: slide(ORIGIN, T, t, 1, 0.5), words: all, springs: 1,
+        reveal: 1, costA: 1, arrow: 1, parts: 0, target: 0, trail: pathOf(ORIGIN, T, t, 1, 0.5),
+      };
+    }
+    const c = { milk: 3, water: 1 }, T = targetOf(c)!;
+    return {
+      ctxId: 'drinks', counts: c, m: slide(ORIGIN, T, t, 6, 0.45), words: all, springs: 1,
+      reveal: beat(t, 0.4, 1.4), costA: beat(t, 1, 1.8), arrow: beat(t, 2, 3.2), parts: beat(t, 2.4, 3.6),
+      target: beat(t, 4, 5), trail: pathOf(ORIGIN, T, t, 6, 0.45),
+    };
+  }
+
+  // ---------- the reader's state ----------
+  const ctxOf = (id: string) => CONTEXTS.find((c) => c.id === id) ?? CONTEXTS[0];
+  const S = {
+    ctxId: 'drinks',
+    counts: { ...CONTEXTS[0].came } as Counts,
+    m: [0, 0] as P2,
+    trail: [] as P2[],
+    drag: false,
+    hover: -1,
+    overGuess: false,
+  };
+  let cur: View = tourAt(0, 0);
+  let warm: P2 = [0, 0];
+  let shownCtx = '';
+  type Hit = { kind: 'word' | 'guess'; i: number; x: number; y: number; r: number };
+  let hits: Hit[] = [];
+
+  // ---------- the ring ----------
+  function drawRing(v: View, p: number[]) {
+    const { R } = G, lw = compact ? 2.2 : 1;
+    const came = new Set(Object.keys(v.counts).filter((w) => (v.counts as Record<string, number>)[w] > 0));
+    const shown = (k: number) => v.words[k];
+    // the inside of the ring: every point there is the guess of some model
+    ctx.beginPath();
+    U.forEach((u, k) => {
+      const [x, y] = sx(u);
+      if (k) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    });
+    ctx.closePath();
+    ctx.globalAlpha = Math.max(...v.words);
+    ctx.fillStyle = ink(0.03);
+    ctx.fill();
+    ctx.strokeStyle = ink(0.1);
+    ctx.lineWidth = lw;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    const g = sx(v.m);
+    // the springs: every word pulls on the guess with its chance
+    U.forEach((u, k) => {
+      const a = v.springs * shown(k);
+      if (a <= 0) return;
+      const [x, y] = sx(u);
+      ctx.strokeStyle = withAlpha(came.has(WORDS[k]) && v.reveal > 0.5 ? TRUE() : WORD(), a * (0.06 + 0.8 * p[k]));
+      ctx.lineWidth = (compact ? 2 : 0.8) + (compact ? 9 : 5) * p[k];
+      ctx.beginPath();
+      ctx.moveTo(g[0], g[1]);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    });
+    // the path the guess has taken
+    if (v.trail.length > 1) {
+      ctx.strokeStyle = withAlpha(ACC(), 0.35);
+      ctx.lineWidth = compact ? 3 : 1.5;
+      ctx.setLineDash(compact ? [3, 9] : [2, 5]);
+      ctx.beginPath();
+      v.trail.forEach((q, k) => {
+        const [x, y] = sx(q);
+        if (k) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // the pull, and the parts it is made of
+    const T = targetOf(v.counts);
+    if (T && v.arrow > 0) {
+      const n = total(v.counts);
+      if (v.parts > 0 && came.size > 1) {
+        for (const w of came) {
+          const u = U[idx(w)], f = ((v.counts as Record<string, number>)[w] ?? 0) / n;
+          const e = sx([v.m[0] + f * (u[0] - v.m[0]) * v.arrow, v.m[1] + f * (u[1] - v.m[1]) * v.arrow]);
+          if (Math.hypot(e[0] - g[0], e[1] - g[1]) < 12) continue;
+          ctx.strokeStyle = ctx.fillStyle = withAlpha(TRUE(), 0.5 * v.parts);
+          ctx.lineWidth = compact ? 3 : 1.5;
+          arrow(ctx, g[0], g[1], e[0], e[1], compact ? 14 : 8);
+        }
+      }
+      const t = sx(T), d = Math.hypot(t[0] - g[0], t[1] - g[1]);
+      if (d > 14) {
+        const stop = came.size > 1 ? 9 : 4 + 13 * Math.sqrt(p[idx([...came][0])]) + 5;
+        const f = (Math.max(0, d - stop) / d) * v.arrow;
+        ctx.strokeStyle = ctx.fillStyle = TRUE();
+        ctx.lineWidth = compact ? 6 : 3;
+        arrow(ctx, g[0], g[1], g[0] + (t[0] - g[0]) * f, g[1] + (t[1] - g[1]) * f, compact ? 22 : 12);
+      }
+    }
+    // the average of what came
+    let onAvg = false;
+    if (T && v.target > 0 && came.size > 1) {
+      const [x, y] = sx(T), s = compact ? 13 : 7;
+      ctx.save();
+      ctx.globalAlpha = v.target;
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 4);
+      ctx.strokeStyle = TRUE();
+      ctx.lineWidth = compact ? 3.5 : 2;
+      ctx.fillStyle = inv(0.9);
+      ctx.fillRect(-s, -s, 2 * s, 2 * s);
+      ctx.strokeRect(-s, -s, 2 * s, 2 * s);
+      ctx.restore();
+      if (!compact) {
+        const toC = [G.C[0] - x, G.C[1] - y], l = Math.hypot(toC[0], toC[1]) || 1;
+        onAvg = Math.hypot(g[0] - x, g[1] - y) < 34;
+        put(onAvg ? 'guess = average of what came' : 'average of what came', x + (toC[0] / l) * 22, y + (toC[1] / l) * 22 + 2, {
+          size: 12.5, weight: 600, colour: TRUE(), alpha: v.target, align: toC[0] >= 0 ? 'left' : 'right', halo: inv(0.9),
+        });
+      }
+    }
+    // the words
+    WORDS.forEach((w, k) => {
+      const a = shown(k);
+      if (a <= 0) return;
+      const u = U[k], [x, y] = sx(u), isCame = came.has(w) && v.reveal > 0;
+      const col = isCame ? TRUE() : WORD(), r = (compact ? 7 : 4) + (compact ? 22 : 13) * Math.sqrt(p[k]);
+      ctx.globalAlpha = a;
+      const img = glow(isCame ? (light ? '#0d9488' : '#5eead4') : light ? '#4f5bd5' : '#a5b4fc', Math.round(r), light);
+      const s = img.width / 2;
+      ctx.drawImage(img, x - s / 2, y - s / 2, s, s);
+      if (S.hover === k) {
+        ctx.strokeStyle = ink(0.7);
+        ctx.lineWidth = compact ? 3 : 1.5;
+        ctx.beginPath();
+        ctx.arc(x, y, r + (compact ? 8 : 5), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // label outside the ring, its chance under it
+      const L = R + G.lab + r * 0.6, lx = G.C[0] + u[0] * L, ly = G.C[1] - u[1] * L;
+      const n = (v.counts as Record<string, number>)[w] ?? 0;
+      const name = isCame && n > 1 && v.reveal > 0.5 ? `${w} ×${n}` : w;
+      put(name, lx, ly - (compact ? 14 : 8), { size: 15, weight: 650, align: 'center', colour: isCame ? TRUE() : ink(0.85), alpha: a });
+      put(pct(p[k]), lx, ly + (compact ? 16 : 10), { size: 12.5, mono: true, align: 'center', colour: ink(p[k] > 0.2 ? 0.85 : 0.45), alpha: a * v.springs });
+      ctx.globalAlpha = 1;
+      hits.push({ kind: 'word', i: k, x, y, r: Math.max(compact ? 40 : 22, r + 8) });
+      hits.push({ kind: 'word', i: k, x: lx, y: ly, r: compact ? 44 : 24 });
+    });
+    // the guess
+    const gr = compact ? 15 : 8.5;
+    ctx.globalAlpha = Math.max(v.springs, v.words[V - 1]);
+    if (S.overGuess || S.drag) {
+      ctx.fillStyle = withAlpha(ACC(), 0.2);
+      ctx.beginPath();
+      ctx.arc(g[0], g[1], gr * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = ACC();
+    ctx.strokeStyle = inv(0.95);
+    ctx.lineWidth = compact ? 5 : 2.5;
+    ctx.beginPath();
+    ctx.arc(g[0], g[1], gr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (!compact && !onAvg) put('guess', g[0] + 13, g[1] + 15, { size: 13, weight: 650, colour: ACC(), halo: inv(0.9) });
+    ctx.globalAlpha = 1;
+    hits.push({ kind: 'guess', i: -1, x: g[0], y: g[1], r: compact ? 44 : 20 });
+  }
+
+  // ---------- beside the ring: the sentence and its cost ----------
+  function drawPanel(v: View, p: number[], cost: number, floor: number) {
+    const c = ctxOf(v.ctxId), top = p.indexOf(Math.max(...p));
+    const word = p[top] >= 0.4 ? WORDS[top] : '?';
+    if (!G.panel) {
+      // a phone: the sentence alone, over the ring
+      const so: TextOpt = { size: 17, weight: 600 }, bo: TextOpt = { size: 17, weight: 700, mono: true };
+      const w1 = widthOf(c.text + ' ', so), w2 = Math.max(widthOf(word, bo) + 20, 110);
+      const x0 = 500 - (w1 + w2) / 2, y = 116;
+      put(c.text, x0, y, { ...so, colour: ink(0.85) });
+      put(word, x0 + w1 + w2 / 2, y, { ...bo, align: 'center', colour: word === '?' ? ink(0.5) : ACC() });
+      ctx.fillStyle = withAlpha(ACC(), 0.6);
+      ctx.fillRect(x0 + w1, y + fpx(17) * 0.7, w2, 4);
+      return;
+    }
+    const X = 40, Wd = 380, Y = 64;
+    put('the training text', X, 236 + Y, { size: 13, colour: ink(0.5) });
+    const so: TextOpt = { size: 22, weight: 600 }, bo: TextOpt = { size: 22, weight: 700, mono: true };
+    const w1 = put(c.text, X, 274 + Y, { ...so, colour: ink(0.9) }) + widthOf(' ', so);
+    const bw = Math.max(widthOf(word, bo) + 20, 92);
+    put(word, X + w1 + bw / 2, 274 + Y, { ...bo, align: 'center', colour: word === '?' ? ink(0.45) : ACC() });
+    ctx.fillStyle = withAlpha(ACC(), 0.6);
+    ctx.fillRect(X + w1, 292 + Y, bw, 2);
+    put('the model’s top guess', X + w1 + bw / 2, 310 + Y, { size: 11.5, align: 'center', colour: withAlpha(ACC(), 0.8) });
+    // what came next in the text
+    const n = total(v.counts);
+    if (v.reveal > 0) {
+      ctx.globalAlpha = v.reveal;
+      put(n ? 'what came next in the text' : 'nothing has come yet', X, 352 + Y, { size: 13, colour: ink(0.5) });
+      let x = X;
+      for (const w of WORDS) {
+        const k = (v.counts as Record<string, number>)[w] ?? 0;
+        if (!k) continue;
+        const s = k > 1 ? `${w} ×${k}` : w, o: TextOpt = { size: 14, weight: 650 };
+        const cw = widthOf(s, o) + 22;
+        if (x + cw > X + Wd) break;
+        rr(x, 368 + Y, cw, 28, 14);
+        ctx.fillStyle = withAlpha(TRUE(), 0.14);
+        ctx.fill();
+        put(s, x + cw / 2, 382 + Y, { ...o, align: 'center', colour: TRUE() });
+        x += cw + 8;
+      }
+      ctx.globalAlpha = 1;
+    }
+    // what the guess costs: a bar from nothing to "knows nothing"
+    if (v.costA > 0 && n) {
+      ctx.globalAlpha = v.costA;
+      put('what the guess costs', X, 444 + Y, { size: 13, colour: ink(0.5) });
+      put(fixed(cost, 2), X, 482 + Y, { size: 34, weight: 700, mono: true, colour: ACC() });
+      const formula = Object.keys(v.counts).length === 1 ? `−ln ${lnArg(p[idx(Object.keys(v.counts)[0])])}` : 'average of −ln p';
+      put(`= ${formula}`, X + widthOf(fixed(cost, 2), { size: 34, weight: 700, mono: true }) + 12, 486 + Y, { size: 14, mono: true, colour: ink(0.55) });
+      const by = 526 + Y, sc = (x: number) => X + (Wd * Math.min(x, LN8 * 1.1)) / (LN8 * 1.1);
+      rr(X, by, Wd, 8, 4);
+      ctx.fillStyle = ink(0.07);
+      ctx.fill();
+      rr(X, by, sc(cost) - X, 8, 4);
+      ctx.fillStyle = ACC();
+      ctx.fill();
+      ctx.fillStyle = ink(0.45);
+      ctx.fillRect(sc(LN8) - 1, by - 5, 2, 18);
+      put('knowing nothing', sc(LN8), by + 26, { size: 11.5, align: 'center', colour: ink(0.45) });
+      if (floor > 0.05) {
+        ctx.fillStyle = TRUE();
+        ctx.fillRect(sc(floor) - 1, by - 5, 2, 18);
+        put(`best possible ${fixed(floor, 2)}`, sc(floor), by + 26, { size: 11.5, align: 'center', colour: TRUE() });
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---------- the panel text ----------
+  function panelText(ch: number, v: View, p: number[], cost: number, floor: number) {
+    const top = p.indexOf(Math.max(...p)), n = total(v.counts);
+    const words = Object.entries(v.counts).filter(([, k]) => (k ?? 0) > 0) as [string, number][];
+    setResult({
+      value: `${WORDS[top]} ${pct(p[top])}`,
+      colour: ACC(),
+      status: n ? `cost ${fixed(cost, 2)} · best possible ${fixed(floor, 2)}` : 'nothing in the text to learn from',
+      note: !n
+        ? 'With no text there is no pull: the guess stays where it is.'
+        : cost - floor < 0.02
+          ? floor > 0.02
+            ? 'The pulls balance: the chances match how often each word came.'
+            : 'Only one word ever comes, so the guess keeps creeping toward it.'
+          : ch === LAST && !st.playing()
+            ? 'Paused. Press Run to let the text pull the guess.'
+            : 'The text pulls the guess toward the average of what came.',
+    });
+    const T = ACC(), Tc = TRUE();
+    const live: (string | [string, string])[] = [];
+    if (!n) live.push('\\text{no text yet: } p_w = \\tfrac18 \\text{ for every word}');
+    else if (words.length === 1) live.push(`\\text{cost} = -\\ln p(\\text{${words[0][0]}}) = -\\ln ${lnArg(p[idx(words[0][0])])} = ${fixed(cost, 2)}`);
+    else {
+      const terms = words.slice(0, 3).map(([w, k]) => `\\tfrac{${k}}{${n}}(-\\ln ${lnArg(p[idx(w)])})`);
+      live.push(`\\text{cost} = ${terms.join(' + ')}${words.length > 3 ? ' + \\dots' : ''} = ${fixed(cost, 2)}`);
+    }
+    setEq({
+      rule: ['p_w \\propto e^{\\,h\\cdot u_w},\\quad', ['m = \\textstyle\\sum_w p_w\\,u_w', T], ',\\quad \\nabla_h\\,(-\\ln p_y) =', ['m', T], '-', ['u_y', Tc]],
+      live,
+    });
+  }
+
+  // ---------- the reader takes over ----------
+  function adopt() {
+    if (st.chapter() === LAST) return;
+    S.ctxId = cur.ctxId;
+    S.counts = { ...cur.counts };
+    S.m = [...cur.m] as P2;
+    S.trail = [];
+  }
+  function toExplore() {
+    if (st.chapter() === LAST) return;
+    adopt();
+    keep = true;
+    st.go(LAST);
+  }
+  let keep = false;
+  const contexts = segmented('context', (id) => {
+    toExplore();
+    const c = ctxOf(id);
+    S.ctxId = id;
+    S.counts = { ...c.came };
+    S.trail = [];
+    // after the story's own panel listener, which pauses the tour
+    setTimeout(() => st.play(true), 0);
+  });
+  el('forget').addEventListener('click', () => {
+    toExplore();
+    S.m = [0, 0];
+    S.trail = [];
+    setTimeout(() => st.play(true), 0);
+  });
+  el('clear').addEventListener('click', () => {
+    toExplore();
+    S.counts = {};
+  });
+
+  const st = story({
+    chapters,
+    enter(i) {
+      if (i === LAST && !keep) {
+        S.ctxId = 'drinks';
+        S.counts = { ...CONTEXTS[0].came };
+        S.m = [0, 0];
+        S.trail = [];
+      }
+      keep = false;
+    },
+    relevant: (i) => (i === LAST ? null : ['context']),
+    frame,
+  });
+
+  // ---------- loop ----------
+  function frame(ch: number, t: number, dt: number) {
+    light = isLight(canvas);
+    compact = isCompact(canvas);
+    G = compact ? PHONE : DESK;
+    const user = ch === LAST;
+    if (user) {
+      // training: the guess slides toward the average of what came
+      const T = targetOf(S.counts);
+      if (T && dt > 0 && !S.drag) {
+        const e = 1 - Math.exp(-0.9 * dt);
+        S.m = inside([S.m[0] + (T[0] - S.m[0]) * e, S.m[1] + (T[1] - S.m[1]) * e]);
+        const last = S.trail[S.trail.length - 1];
+        if (!last || Math.hypot(last[0] - S.m[0], last[1] - S.m[1]) > 0.01) S.trail.push([...S.m] as P2);
+        if (S.trail.length > 300) S.trail.shift();
+      }
+      const n = total(S.counts);
+      cur = {
+        ctxId: S.ctxId, counts: S.counts, m: S.m, words: WORDS.map(() => 1), springs: 1,
+        reveal: 1, costA: n ? 1 : 0, arrow: 1, parts: 1, target: 1, trail: S.trail,
+      };
+    } else cur = tourAt(ch, t);
+    if (cur.ctxId !== shownCtx) {
+      shownCtx = cur.ctxId;
+      contexts.select(cur.ctxId);
+    }
+    warm = invert(cur.m, warm);
+    const p = probs(warm), cost = costOf(p, cur.counts), floor = floorOf(cur.counts);
+    hits = [];
+    ctx.clearRect(0, 0, W, canvas.height);
+    headline(ctx, ink, {
+      index: ch, count: chapters.length, title: chapters[ch].title, body: chapters[ch].body,
+      t: user ? Math.max(t, 2) : t, width: 500, accent: ACC(),
+    });
+    drawPanel(cur, p, cost, floor);
+    drawRing(cur, p);
+    panelText(ch, cur, p, cost, floor);
+  }
+
+  // ---------- pointer ----------
+  const local = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * (canvas.height / (canvas.width / W)) };
+  };
+  const hitAt = (q: { x: number; y: number }) => {
+    let best: Hit | undefined, bd = Infinity;
+    for (const h of hits) {
+      const d = Math.hypot(q.x - h.x, q.y - h.y);
+      if (d < h.r && (d < bd || (h.kind === 'guess' && d < h.r))) {
+        if (best?.kind === 'guess' && h.kind !== 'guess') continue;
+        best = h;
+        bd = d;
+      }
+    }
+    return best;
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    const q = local(e), h = hitAt(q);
+    if (!h) return;
+    toExplore();
+    if (h.kind === 'guess') {
+      S.drag = true;
+      S.trail = [];
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    const w = WORDS[h.i];
+    S.counts = { ...S.counts, [w]: Math.min(9, (S.counts[w] ?? 0) + 1) };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const q = local(e);
+    if (S.drag) {
+      S.m = inside(fromScreen(q.x, q.y));
+      return;
+    }
+    const h = hitAt(q);
+    S.hover = h?.kind === 'word' ? h.i : -1;
+    S.overGuess = h?.kind === 'guess';
+    canvas.style.cursor = h ? (h.kind === 'guess' ? 'grab' : 'pointer') : '';
+  });
+  const release = () => { S.drag = false; };
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => { S.hover = -1; S.overGuess = false; });
+
+  // ---------- show me ----------
+  function scene(o: { id: string; counts?: Counts; m?: P2 }) {
+    keep = true;
+    st.go(LAST);
+    S.ctxId = o.id;
+    S.counts = { ...(o.counts ?? ctxOf(o.id).came) };
+    S.m = o.m ?? [0, 0];
+    S.trail = [];
+    st.play(true);
+  }
+  const replay = (ch: number) => { st.go(ch); st.play(true); };
+  tries({
+    blind: () => replay(0),
+    cost: () => replay(1),
+    pull: () => replay(2),
+    balance: () => scene({ id: 'drinks' }),
+    sure: () => scene({ id: 'eats' }),
+    mix: () => scene({ id: 'dog', counts: {} }),
+  });
+
+  st.start();
+</script>
