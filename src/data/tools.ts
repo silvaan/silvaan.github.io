@@ -556,7 +556,7 @@ export const AREAS: Area[] = [
         slug: 'ffn-memory',
         title: 'Feed-Forward as Memory',
         description:
-          "A transformer's feed-forward layer works like a long list of simple rules: if the text has these words, then raise that next word. Each rule stores one fact, which is why this layer is described as the model's memory. The rules that match add up to the guess.",
+          "A transformer's feed-forward layer is a small network, an MLP with one hidden layer. Each hidden neuron works like a simple rule: if the text has these words, then raise that next word. Each one stores one fact, which is why this layer is described as the model's memory.",
         href: '/simulations/deep-learning/ffn-memory',
         status: 'live',
       },
