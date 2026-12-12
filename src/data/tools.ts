@@ -548,7 +548,7 @@ export const AREAS: Area[] = [
         slug: 'attention',
         title: 'Attention',
         description:
-          'Alone, apple could be a fruit or a gadget. Apple asks the other words a question, each word gets a score for how well its label fits, and apple takes in what the best fits carry. Query, key and value, one step at a time.',
+          'Alone, apple could be a fruit or a gadget. Apple asks the other words a question, each word gets a score for how well its label fits, and apple takes in what the best fits carry. Query, key and value in one picture.',
         href: '/simulations/deep-learning/attention',
         status: 'live',
       },

@@ -2,7 +2,6 @@
 import SimLayout from '../../../layouts/SimLayout.astro';
 import Seg from '../../../components/sim/Seg.astro';
 import Slider from '../../../components/sim/Slider.astro';
-import Transport from '../../../components/sim/Transport.astro';
 import Actions from '../../../components/sim/Actions.astro';
 import Result from '../../../components/sim/Result.astro';
 import Caption from '../../../components/sim/Caption.astro';
@@ -15,7 +14,7 @@ import { SENTENCES } from '../../../lib/attention';
   areaSlug="deep-learning"
   title="Attention"
   description="On its own, apple could be a fruit or a gadget. Attention lets it ask the other words a question, give each a score for how well it fits, and take in what the best fits carry. The sentence decides what apple means."
-  shortcuts={['run', 'reset', 'fullscreen']}
+  shortcuts={['reset', 'fullscreen']}
 >
   <div class="sim">
     <div class="sim-view">
@@ -25,33 +24,18 @@ import { SENTENCES } from '../../../lib/attention';
           width="1000"
           height="640"
           role="img"
-          aria-label="A sentence with the word apple in it. Apple asks a question, every word shows a label saying what kind of word it is, and each gets a score for how well its label fits. The scores become shares of 100%, and each word hands apple what it carries in proportion to its share. A map below shows apple moving between a fruit side and a gadget side."
+          aria-label="A sentence with the word apple in it, above a diagram that reads left to right. On the left, apple and what it asks for: its query. In the middle, every word of the sentence with a label saying what kind of word it is: its key. A line joins apple's question to each word, thicker the better the label fits. On the right, each word hands over what it carries, its value, along a line as thick as its share of apple's attention. The lines meet on a dot that slides between fruit and gadget."
         ></canvas>
       </div>
-      <Caption hint="Pick a sentence · click a word to hide it, again to bring it back · click a score to see how it is counted" />
+      <Caption hint="Pick a sentence · hover a word to see how it scores · click it to hide it, again to bring it back" />
       <Result label="What apple means here" />
     </div>
 
     <div class="sim-panel">
       <Seg
-        id="ch"
-        label="Chapter"
-        attr="c"
-        options={[
-          { value: '0', label: '1 · Where it sits' },
-          { value: '1', label: '2 · The problem' },
-          { value: '2', label: '3 · Question' },
-          { value: '3', label: '4 · Shares' },
-          { value: '4', label: '5 · Handed over' },
-          { value: '5', label: '6 · Try it' },
-        ]}
-      />
-      <Transport>
-        <button type="button" class="btn ghost" id="next">Next chapter →</button>
-      </Transport>
-      <Seg
         id="sent"
         label="Sentence"
+        active="ate"
         options={SENTENCES.map((s) => ({ value: s.id, label: s.words.join(' ') }))}
       />
       <Slider
@@ -66,6 +50,7 @@ import { SENTENCES } from '../../../lib/attention';
       />
       <Actions>
         <button type="button" class="btn ghost" id="shuffle">Shuffle words</button>
+        <button type="button" class="btn ghost" id="reset">Reset</button>
       </Actions>
     </div>
   </div>
@@ -76,13 +61,16 @@ import { SENTENCES } from '../../../lib/attention';
       it appears. Only the other words can tell it which one is meant. <Try id="alone" />
     </li>
     <li>
-      A score is counted, not guessed. Apple's question and each word's label are five numbers each: multiply them
-      place by place and add. “ate” is an action, apple asks for actions with a 3, so “ate” scores 3.
+      What apple asks for is its <b>query</b>, and each word's label is its <b>key</b>. The better a key fits the
+      query, the thicker the line on the left. The fit is counted, not guessed: query and key are five numbers each,
+      multiplied place by place and added. “ate” is an action, apple asks for actions with a 3, so “ate” scores 3.
       <Try id="count" />
     </li>
     <li>
-      In “I ate an apple on my phone” two words fit the question. “ate” hands over fruit and “phone” hands over
-      gadget, so apple lands in between. Click “phone” to hide it and apple goes back to fruit. <Try id="mixed" />
+      The scores become shares that add up to 100%, and each word hands over what it carries, its <b>value</b>, in
+      proportion to its share: the lines on the right. In “I ate an apple on my phone” two words fit the question.
+      “ate” hands over fruit and “phone” hands over gadget, so apple lands in between. Click “phone” to hide it and
+      apple goes back to fruit. <Try id="mixed" />
     </li>
     <li>
       <Predict
@@ -106,7 +94,8 @@ import { SENTENCES } from '../../../lib/attention';
       <b>a<sub>j</sub></b>, and apple adds <b>Σ a<sub>j</sub> v<sub>j</sub></b>, the shares of the values, to its own
       vector. Every word does this at the same time with its own query, not only apple, and a layer runs several of
       these “heads” side by side. Here q, k and v are written by hand; a real model computes them from each word's
-      vector with three learned matrices. <Try id="numbers" />
+      vector with three learned matrices. Next in the block, a
+      <a href="/simulations/deep-learning/ffn-memory">feed-forward layer</a> works on each word. <Try id="numbers" />
     </li>
   </Fragment>
 </SimLayout>
@@ -114,19 +103,17 @@ import { SENTENCES } from '../../../lib/attention';
 <script>
   import { setupCanvas, isCompact, textPx } from '../../../lib/sim';
   import { equation } from '../../../lib/equation';
-  import { stageInk, fixed, arrow } from '../../../lib/draw';
+  import { stageInk, fixed } from '../../../lib/draw';
   import { result, tries, el, segmented, slider } from '../../../lib/panel';
-  import { story, headline, withAlpha, isLight, mix, beat, lerp } from '../../../lib/story';
-  import { ROLES, APPLE, SENTENCES, VOCAB, valueOf, attend, mixIn } from '../../../lib/attention';
+  import { withAlpha, isLight, mix, beat } from '../../../lib/story';
+  import { ROLES, QUESTION, SENTENCES, VOCAB, valueOf, attend, mixIn } from '../../../lib/attention';
   import type { Pass } from '../../../lib/attention';
 
-  // Attention told from one word's point of view: where the layer sits in a
-  // transformer, the word "apple" that could mean two things, the question it
-  // asks and the labels that answer (query and keys), the scores turned into
-  // shares (softmax), what the words hand over (values), then the reader's turn.
+  // Attention from one word's point of view, as one picture read left to
+  // right: what apple asks for (query), what kind of word each word is (key),
+  // how much of apple's attention it gets, and what it hands over (value).
   const MONO = "'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace";
   const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-  const LAST = 5;
 
   const canvas = el('att') as HTMLCanvasElement;
   const { ctx, W } = setupCanvas(canvas);
@@ -137,10 +124,10 @@ import { SENTENCES } from '../../../lib/attention';
   /** A phone shows the stage at a third of its size, so it gets its own, sparser picture. */
   let compact = false;
 
+  // the two things apple could mean are the only colours of the picture
   const fruitC = () => (light ? '#16a34a' : '#4ade80');
   const gadgetC = () => (light ? '#9333ea' : '#c084fc');
   const smallC = () => (light ? '#6b7280' : '#9ca3af');
-  const ACC = () => (light ? '#b45309' : '#fbbf24');
   const byId = (id: string) => SENTENCES.find((s) => s.id === id) ?? SENTENCES[1];
   /** Integers as integers, the rest with one decimal, and a real minus sign. */
   const num = (v: number) => (Math.abs(v - Math.round(v)) < 1e-9 ? fixed(v, 0) : fixed(v, 1));
@@ -153,33 +140,27 @@ import { SENTENCES } from '../../../lib/attention';
     const [f, g] = valueOf(w);
     return f > g ? fruitC() : g > f ? gadgetC() : smallC();
   }
+  const ident = (n: number) => Array.from({ length: n }, (_, i) => i);
 
   // ---------- state ----------
-  type Cur = { sent: string; picky: number; hidden: Set<number>; order: number[]; open: number; age: number };
   const S = {
     sent: 'ate',
     picky: 1,
     hidden: new Set<number>(),
     /** word indices in the order they stand */
     order: [0, 1, 2, 3],
-    /** the word whose score is shown worked out, or -1 */
-    open: -1,
-    /** performance.now() when the sentence was set */
-    since: 0,
-    /** The reader's controls are in charge, not the tour's. */
-    mine: false,
+    /** performance.now() when the sentence was set: the pass plays from then on */
+    since: performance.now(),
+    /** the word under the pointer, or -1 */
+    hover: -1,
+    /** the word a "show me" button or a tap points at, or -1 */
+    pin: -1,
   };
-  const ident = (n: number) => Array.from({ length: n }, (_, i) => i);
-  /** What the stage showed last frame, for the reader to take over from. */
-  let cur: Cur = { sent: 'ate', picky: 1, hidden: new Set(), order: [0, 1, 2, 3], open: -1, age: 99 };
-  let keep = false, shownSent = '';
-  /** Drawn x of each word and the shares as drawn, eased towards their targets. */
-  let xs: number[] = [], sm: number[] = [], posKey = '', lastNow = 0;
-  type Hit = { kind: 'word' | 'score' | 'close'; i: number; x0: number; y0: number; x1: number; y1: number };
-  let hits: Hit[] = [];
+  /** Each word's row and place in the sentence, and its share as drawn, eased towards their targets. */
+  let ys: number[] = [], sx: number[] = [], sm: number[] = [], posKey = '', lastNow = 0;
 
   // ---------- text ----------
-  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number; halo?: string };
+  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number };
   /** A logical size that never shows under the readable floor. */
   const fpx = (size: number) => textPx(canvas, size, compact ? 9.5 : 11, compact ? 3 : 2);
   const fontOf = (o: TextOpt) => `${o.weight ?? 500} ${fpx(o.size ?? 14)}px ${o.mono ? MONO : SANS}`;
@@ -197,532 +178,194 @@ import { SENTENCES } from '../../../lib/attention';
     ctx.textAlign = o.align ?? 'left';
     ctx.textBaseline = 'middle';
     ctx.globalAlpha *= o.alpha ?? 1;
-    if (o.halo) {
-      ctx.lineWidth = 5;
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = o.halo;
-      ctx.strokeText(s, x, y);
-    }
     ctx.fillStyle = o.colour ?? ink(0.85);
     ctx.fillText(s, x, y);
     const w = ctx.measureText(s).width;
     ctx.restore();
     return w;
   }
-  function rr(x: number, y: number, w: number, h: number, r = 5) {
-    ctx.beginPath();
-    ctx.roundRect(x, y, Math.max(0, w), h, r);
-  }
   const lw = (n: number) => (compact ? n * 2 : n);
 
   // ---------- layout ----------
-  type Geo = { xL: number; xR: number; ask: number; chip: number; key: number; score: number; share: number; val: number; gap: number };
-  const DESK: Geo = { xL: 180, xR: 972, ask: 164, chip: 252, key: 300, score: 338, share: 376, val: 414, gap: 30 };
-  const PHONE: Geo = { xL: 150, xR: 976, ask: 120, chip: 214, key: 270, score: 322, share: 374, val: 426, gap: 40 };
+  type Geo = {
+    sentY: number; headGap: number; cy: number; span: number; step: number;
+    /** apple and its question, and where its lines leave */
+    xq: number; xa: number;
+    /** right edge of the key labels, the word, its share, what it hands over */
+    xKey: number; xWord: number; xShare: number; xVal: number;
+    /** the fruit / gadget scale the lines end on, and half its height */
+    xm: number; mh: number; readY: number;
+  };
+  const DESK: Geo = {
+    sentY: 92, headGap: 46, cy: 378, span: 320, step: 58,
+    xq: 104, xa: 152, xKey: 410, xWord: 484, xShare: 562, xVal: 612,
+    xm: 852, mh: 112, readY: 610,
+  };
+  const PHONE: Geo = {
+    sentY: 62, headGap: 62, cy: 376, span: 360, step: 70,
+    xq: 96, xa: 172, xKey: 420, xWord: 520, xShare: 716, xVal: 0,
+    xm: 916, mh: 150, readY: 606,
+  };
   let G = DESK;
-  const colW = (n: number) => Math.min(compact ? 240 : 150, (G.xR - G.xL) / n);
-  const colX = (k: number, n: number) => (G.xL + G.xR) / 2 + (k - (n - 1) / 2) * colW(n);
   const chipH = () => fpx(16) + (compact ? 20 : 14);
+  const rowStep = (n: number) => (n > 1 ? Math.min(G.step, G.span / (n - 1)) : 0);
 
-  // ---------- the tour ----------
-  const chapters = [
-    { dur: 12, title: 'Where attention sits', body: 'A model reads a sentence as one column per word. In each block, attention lets every word take in something from the others. Then a feed-forward layer works on each word.' },
-    { dur: 9, title: 'The problem', body: 'On its own, “apple” could be a fruit or a gadget, so it starts halfway between the two. Only the other words in the sentence can settle it.' },
-    { dur: 17.5, title: 'A question and labels', body: 'Apple asks the other words a question. Each word shows a label saying what kind of word it is. The better a label fits the question, the higher that word’s score.' },
-    { dur: 11, title: 'Scores become shares', body: 'The scores are turned into shares that add up to 100%. The best fit gets most of it. This step is called softmax.' },
-    { dur: 15, title: 'What gets handed over', body: 'Each word hands apple what it carries, in proportion to its share. What a word carries is called its value. “ate” carries fruit, “charged” carries gadget.' },
-    { dur: Infinity, title: 'Try it', body: 'Pick a sentence, click a word to hide it, or make apple more or less picky. Click a score to see how it is counted.' },
-  ];
-  function tourAt(ch: number, t: number): Cur {
-    const sent = ch === 1 ? 'alone' : ch === 4 && t >= 8 ? 'charged' : 'ate';
-    const open = ch === 2 ? (t >= 13 ? 2 : t >= 8.5 ? 1 : -1) : -1;
-    const age = ch === 4 && t >= 8 ? t - 8 : t;
-    return { sent, picky: 1, hidden: new Set(), order: ident(byId(sent).words.length), open, age };
-  }
-
-  // ---------- chapter 1: the transformer block ----------
-  function drawDiagram(words: string[], p: Pass, T: number) {
-    const N = words.length, wo: TextOpt = { size: 16, weight: 600 };
-    const bw = words.map((w) => widthOf(w, wo) + 24);
-    const sp = Math.min(Math.max(...bw) + (compact ? 22 : 40), (compact ? 900 : 760) / N, 160);
-    const cx = (k: number) => 500 + (k - (N - 1) / 2) * sp;
-    const ai = words.indexOf('apple'), ax = cx(ai);
-    const lh = fpx(16) + (compact ? 22 : 16);
-    const Y = { word: 560, b0: 252, b1: 512, band: 452, ffn: 322, out: 196 };
-    const bandH = fpx(14) + (compact ? 22 : 14);
-    const bx0 = cx(0) - sp / 2 - 10, bx1 = cx(N - 1) + sp / 2 + 10;
-    const aW = beat(T, 0, 0.6), aC = beat(T, 0.4, 1.4), aB = beat(T, 1.2, 1.8), aA = beat(T, 2, 3.2);
-    const aF = beat(T, 3.4, 4), aN = beat(T, 4.6, 5.2), aS = beat(T, 6, 6.6);
-    const lean = leanOf(mixIn(words, p.shares.map((a) => a * aA)));
-    ctx.save();
-    // the block
-    ctx.globalAlpha = aB;
-    rr(bx0, Y.b0, bx1 - bx0, Y.b1 - Y.b0, 14);
-    ctx.fillStyle = ink(0.025);
-    ctx.fill();
-    ctx.strokeStyle = ink(0.16);
-    ctx.lineWidth = lw(1.2);
-    ctx.stroke();
-    put('one block of the model', bx0, Y.b0 - (compact ? 18 : 14), { size: 13, colour: ink(0.5) });
-    // one column per word, rising through it
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = ink(0.22);
-    ctx.lineWidth = lw(2);
-    for (let k = 0; k < N; k++) {
-      const y0 = Y.word - lh / 2, y1 = lerp(y0, Y.b0 + 14, aC);
-      ctx.beginPath();
-      ctx.moveTo(cx(k), y0);
-      ctx.lineTo(cx(k), y1);
-      ctx.stroke();
-    }
-    // attention: one band across every column, the part this page is about
-    ctx.globalAlpha = aB;
-    rr(bx0 + 10, Y.band - bandH / 2, bx1 - bx0 - 20, bandH, bandH / 2);
-    ctx.fillStyle = bg();
-    ctx.fill();
-    ctx.fillStyle = withAlpha(ACC(), 0.16);
-    ctx.fill();
-    ctx.strokeStyle = ACC();
-    ctx.lineWidth = lw(2);
-    ctx.stroke();
-    put('attention', bx0 + 26, Y.band, { size: 14, weight: 700, colour: ACC() });
-    if (compact) put('you are here', bx0 - 10, Y.band, { size: 13, weight: 600, align: 'right', colour: ACC() });
-    else put('← you are here', bx1 + 12, Y.band, { size: 13, weight: 600, colour: ACC() });
-    // what attention brings into apple's column, as thick as its share
-    ctx.globalAlpha = aA;
-    ctx.strokeStyle = ctx.fillStyle = ACC();
-    words.forEach((w, k) => {
-      const a = p.shares[k];
-      if (k === ai || a < 0.03) return;
-      const x0 = cx(k), y0 = Y.band - bandH / 2, h = Math.min(compact ? 75 : 100, 30 + 0.2 * Math.abs(ax - x0));
-      ctx.lineWidth = lw(1 + 3 * a);
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.bezierCurveTo(x0, y0 - h, ax, y0 - h, ax, y0 - 2);
-      ctx.stroke();
-      arrow(ctx, ax, y0 - 14, ax, y0 - 1, compact ? 16 : 9);
-    });
-    // a feed-forward layer on each column
-    ctx.globalAlpha = aF;
-    const fw = compact ? 60 : 44, fh = compact ? 40 : 26;
-    for (let k = 0; k < N; k++) {
-      rr(cx(k) - fw / 2, Y.ffn - fh / 2, fw, fh, 6);
-      ctx.fillStyle = bg();
-      ctx.fill();
-      ctx.strokeStyle = ink(0.25);
-      ctx.lineWidth = lw(1.2);
-      ctx.stroke();
-    }
-    put('feed-forward', bx1 + 12, Y.ffn, { size: 13, colour: ink(0.55) });
-    // apple, out of the top of its column
-    ctx.globalAlpha = aN;
-    const oh = fpx(16) + (compact ? 22 : 16), ow = widthOf('apple', { size: 16, weight: 700 }) + 28;
-    ctx.strokeStyle = ink(0.22);
-    ctx.lineWidth = lw(2);
-    ctx.beginPath();
-    ctx.moveTo(ax, Y.b0 + 14);
-    ctx.lineTo(ax, Y.out + oh / 2 + 2);
-    ctx.stroke();
-    rr(ax - ow / 2, Y.out - oh / 2, ow, oh, 8);
-    ctx.fillStyle = bg();
-    ctx.fill();
-    ctx.fillStyle = withAlpha(appleC(lean), 0.16);
-    ctx.fill();
-    ctx.strokeStyle = appleC(lean);
-    ctx.lineWidth = lw(1.4);
-    ctx.stroke();
-    put('apple', ax, Y.out, { size: 16, weight: 700, align: 'center', colour: appleC(lean) });
-    put(lean > 0.15 ? 'now leans to fruit' : lean < -0.15 ? 'now leans to gadget' : 'still undecided', ax + (compact ? -1 : 1) * (ow / 2 + 14), Y.out, { size: 13, align: compact ? 'right' : 'left', colour: ink(0.6) });
-    // the words themselves
-    ctx.globalAlpha = aW;
-    words.forEach((w, k) => {
-      const carry = k !== ai && p.shares[k] >= 0.03 ? aA : 0;
-      rr(cx(k) - bw[k] / 2, Y.word - lh / 2, bw[k], lh, 8);
-      ctx.fillStyle = bg();
-      ctx.fill();
-      ctx.fillStyle = carry ? withAlpha(ACC(), 0.14 * carry) : ink(0.05);
-      ctx.fill();
-      ctx.strokeStyle = carry ? withAlpha(ACC(), 0.3 + 0.6 * carry) : ink(0.25);
-      ctx.lineWidth = lw(1.2);
-      ctx.stroke();
-      put(w, cx(k), Y.word, { ...wo, align: 'center', colour: ink(0.9) });
-    });
-    ctx.globalAlpha = aS;
-    put('real models repeat this block dozens of times', 500, 614, { size: 14, align: 'center', colour: ink(0.55) });
-    ctx.restore();
-  }
-
-  // ---------- the fruit / gadget map ----------
-  type Rect = { x0: number; y0: number; x1: number; y1: number };
-  function mapGround(r: Rect, a = 1) {
-    const cy = (r.y0 + r.y1) / 2, rad = Math.max(160, (r.y1 - r.y0) * 0.75);
-    ctx.save();
-    ctx.globalAlpha = a;
-    rr(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, 12);
-    ctx.save();
-    ctx.clip();
-    for (const [x, c] of [[r.x0 + 120, fruitC()], [r.x1 - 120, gadgetC()]] as [number, string][]) {
-      const g = ctx.createRadialGradient(x, cy, 0, x, cy, rad);
-      g.addColorStop(0, withAlpha(c, light ? 0.14 : 0.13));
-      g.addColorStop(1, withAlpha(c, 0));
-      ctx.fillStyle = g;
-      ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
-    }
-    ctx.restore();
-    ctx.strokeStyle = ink(0.1);
-    ctx.lineWidth = lw(1);
-    rr(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, 12);
-    ctx.stroke();
-    ctx.restore();
-  }
-  function dotAt(x: number, y: number, r: number, col: string) {
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = col;
-    ctx.fill();
-    ctx.strokeStyle = inv(0.9);
-    ctx.lineWidth = lw(2);
-    ctx.stroke();
-  }
-
-  /** Chapter 2: apple alone, halfway between the two meanings. */
-  function drawProblem(T: number) {
-    const r: Rect = compact ? { x0: 24, y0: 120, x1: 976, y1: 628 } : { x0: 28, y0: 150, x1: 972, y1: 628 };
-    const aM = beat(T, 0.2, 1), aA = beat(T, 0.8, 1.4), aQ = beat(T, 2.2, 3.2), aL = beat(T, 1.2, 2);
-    mapGround(r, aM);
-    const cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2 + (compact ? 10 : 0), half = (r.x1 - r.x0) / 2 - 70;
-    const X = (u: number) => cx + u * half, Yv = (v: number) => cy - v * ((r.y1 - r.y0) / 2 - 50);
-    ctx.save();
-    ctx.globalAlpha = aM;
-    put('fruit', r.x0 + 22, r.y0 + 30, { size: 16, weight: 700, colour: fruitC() });
-    put('gadget', r.x1 - 22, r.y0 + 30, { size: 16, weight: 700, align: 'right', colour: gadgetC() });
-    // a few words that live on each side, for orientation
-    const marks: [string, number, number][] = compact
-      ? [['banana', -0.8, -0.45], ['cherry', -0.55, 0.45], ['laptop', 0.8, -0.45], ['charger', 0.55, 0.45]]
-      : [['banana', -0.85, -0.5], ['cherry', -0.55, 0.45], ['juice', -0.78, 0.05], ['peel', -0.45, -0.75],
-         ['laptop', 0.85, -0.5], ['charger', 0.55, 0.45], ['screen', 0.78, 0.05], ['battery', 0.45, -0.75]];
-    ctx.globalAlpha = aL;
-    for (const [w, u, v] of marks) {
-      const col = u < 0 ? fruitC() : gadgetC();
-      ctx.beginPath();
-      ctx.arc(X(u), Yv(v), compact ? 7 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = withAlpha(col, 0.7);
-      ctx.fill();
-      put(w, X(u) + (compact ? 14 : 9), Yv(v), { size: 13, colour: withAlpha(col, 0.85) });
-    }
-    // apple, and the two ways it could go
-    ctx.globalAlpha = aQ;
-    for (const s of [-1, 1]) {
-      const col = s < 0 ? fruitC() : gadgetC();
-      const pulse = 0.5 + 0.5 * Math.sin(T * 3 + (s > 0 ? Math.PI : 0));
-      ctx.strokeStyle = withAlpha(col, 0.45 + 0.35 * pulse);
-      ctx.fillStyle = withAlpha(col, 0.45 + 0.35 * pulse);
-      ctx.lineWidth = lw(2);
-      ctx.setLineDash(compact ? [12, 10] : [6, 6]);
-      arrow(ctx, cx + s * 30, cy, cx + s * half * 0.42, cy, compact ? 18 : 10);
-      ctx.setLineDash([]);
-      put(s < 0 ? 'a fruit?' : 'a gadget?', cx + s * half * 0.42 + s * 14, cy, { size: 15, weight: 700, align: s < 0 ? 'right' : 'left', colour: col, halo: inv(0.8) });
-    }
-    ctx.globalAlpha = aA;
-    dotAt(cx, cy, compact ? 18 : 10, appleC(0));
-    put('apple', cx, cy - (compact ? 46 : 30), { size: 20, weight: 700, align: 'center', colour: appleC(0), halo: inv(0.85) });
-    put('halfway', cx, cy + (compact ? 46 : 30), { size: 13, align: 'center', colour: ink(0.55) });
-    ctx.restore();
-  }
-
-  /** Chapters 5–6: apple moves by what the words hand over. */
-  function drawMap(r: Rect, words: string[], vis: number[], flow: number, a: number) {
-    mapGround(r, a);
-    const cx = (r.x0 + r.x1) / 2, half = (r.x1 - r.x0) / 2 - (compact ? 120 : 90);
-    const X = (u: number) => cx + u * half;
-    const ay = r.y0 + (compact ? 62 : 44), cornerY = compact ? r.y0 + 24 : r.y1 - 20;
-    ctx.save();
-    ctx.globalAlpha = a;
-    put('← fruit', r.x0 + 18, cornerY, { size: 14, weight: 700, colour: fruitC() });
-    put('gadget →', r.x1 - 18, cornerY, { size: 14, weight: 700, align: 'right', colour: gadgetC() });
-    // the middle, where apple starts
-    ctx.strokeStyle = ink(0.18);
-    ctx.lineWidth = lw(1);
-    ctx.setLineDash(compact ? [6, 8] : [3, 4]);
-    ctx.beginPath();
-    ctx.moveTo(cx, r.y0 + 10);
-    ctx.lineTo(cx, r.y1 - 10);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    if (!compact) put('halfway', cx + 8, r.y1 - 20, { size: 12, colour: ink(0.45) });
-    // each word's push, laid end to end: share × (gadget − fruit) of what it hands over
-    const shares = vis.map((v) => v * flow);
-    const parts = words
-      .map((w, j) => ({ w, j, dx: shares[j] * (valueOf(w)[1] - valueOf(w)[0]) }))
-      .filter((p) => Math.abs(p.dx) > 0.02)
-      .sort((p, q) => Math.abs(q.dx) - Math.abs(p.dx))
-      .slice(0, compact ? 2 : 3);
-    let cum = 0;
-    const step = compact ? 36 : 24;
-    parts.forEach((p, k) => {
-      const y = ay + (compact ? 38 : 30) + k * step, x0 = X(cum), x1 = X(cum + p.dx), c = wordC(p.w);
-      ctx.strokeStyle = ctx.fillStyle = c;
-      ctx.lineWidth = lw(2.5);
-      if (Math.abs(x1 - x0) > 8) arrow(ctx, x0, y, x1, y, compact ? 16 : 8);
-      const lab = `${p.w} ${pct(vis[p.j])}`, lo: TextOpt = { size: 13, weight: 600, colour: c, halo: inv(0.8) };
-      // past the arrow's tip, unless that runs off the map: then before its start
-      const fits = p.dx > 0 ? x1 + 10 + widthOf(lab, lo) < r.x1 - 8 : x1 - 10 - widthOf(lab, lo) > r.x0 + 8;
-      const right = p.dx > 0 === fits;
-      put(lab, fits ? x1 + (p.dx > 0 ? 10 : -10) : x0 + (p.dx > 0 ? -10 : 10), y, { ...lo, align: right ? 'left' : 'right' });
-      cum += p.dx;
-    });
-    // apple where it started, and where it is now
-    const h = mixIn(words, shares), u = h[1] - h[0] - (APPLE[1] - APPLE[0]);
-    const lean = leanOf(h), col = appleC(lean), x1 = X(Math.max(-1.1, Math.min(1.1, u)));
-    ctx.strokeStyle = ink(0.4);
-    ctx.lineWidth = lw(1.2);
-    ctx.setLineDash(compact ? [6, 6] : [3, 3]);
-    ctx.beginPath();
-    ctx.arc(cx, ay, compact ? 14 : 8, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    if (Math.abs(x1 - cx) > 24) {
-      ctx.strokeStyle = ctx.fillStyle = withAlpha(col, 0.9);
-      ctx.lineWidth = lw(3);
-      arrow(ctx, cx, ay, x1 + Math.sign(cx - x1) * (compact ? 20 : 12), ay, compact ? 18 : 10);
-    }
-    dotAt(x1, ay, compact ? 16 : 10, col);
-    const ao: TextOpt = { size: 16, weight: 700, colour: col, halo: inv(0.85) }, gap = compact ? 28 : 18;
-    const leftSide = u < -0.05 || x1 + gap + widthOf('apple', ao) > r.x1 - 8;
-    put('apple', x1 + (leftSide ? -gap : gap), ay, { ...ao, align: leftSide ? 'right' : 'left' });
-    ctx.restore();
-  }
-
-  // ---------- the rows under the sentence ----------
-  function rowTitle(y: number, title: string, name: string, a: number, an: number) {
-    if (a <= 0.01) return;
-    if (compact) {
-      put(an > 0.5 ? name : title, 24, y, { size: 13, colour: an > 0.5 ? ACC() : ink(0.55), alpha: a });
-      return;
-    }
-    put(title, 28, y - (an > 0.01 ? 8 : 0) * an, { size: 13, colour: ink(0.55), alpha: a });
-    if (an > 0.01) put(name, 28, y + 9, { size: 12, weight: 600, colour: ACC(), alpha: a * an });
-  }
-
-  function drawAsk(q: number[], a: number, an: number) {
-    if (a <= 0.01) return;
-    const y = G.ask;
-    if (compact) {
-      const w = put('apple asks: “which word here tells me what I am?”', 24, y, { size: 14, weight: 600, colour: ACC(), alpha: a });
-      if (an > 0.01) put('= the query', 24 + w + 14, y, { size: 13, colour: ink(0.6), alpha: a * an });
-      return;
-    }
-    rowTitle(y, 'apple asks', 'the query', a, an);
-    const x = G.xL - 4;
-    put('“Which word here tells me what I am?”', x, y - 9, { size: 15, weight: 600, colour: ACC(), alpha: a });
-    const parts = ROLES.map((r, i) => `${r} ${num(q[i])}`).join('  ·  ');
-    put(`it wants:  ${parts}`, x, y + 12, { size: 13, colour: ink(0.6), alpha: a });
-  }
-
-  function drawChips(words: string[], hidden: boolean[], lean: number, a: number) {
-    const h = chipH(), N = words.length;
-    words.forEach((w, j) => {
-      const isA = w === 'apple', o: TextOpt = { size: 16, weight: isA ? 700 : 600 };
-      const cw = Math.min(colW(N) - (compact ? 10 : 12), widthOf(w, o) + (compact ? 30 : 24));
-      const x = xs[j], y = G.chip;
-      ctx.save();
-      ctx.globalAlpha = a * (hidden[j] ? 0.35 : 1);
-      rr(x - cw / 2, y - h / 2, cw, h, 8);
-      ctx.fillStyle = bg();
-      ctx.fill();
-      ctx.fillStyle = isA ? withAlpha(appleC(lean), 0.18) : ink(0.05);
-      ctx.fill();
-      ctx.strokeStyle = isA ? appleC(lean) : ink(0.28);
-      ctx.lineWidth = lw(isA ? 2 : 1.2);
-      ctx.stroke();
-      put(w, x, y, { ...o, align: 'center', colour: isA ? appleC(lean) : ink(0.9) });
-      if (hidden[j]) {
-        ctx.strokeStyle = ink(0.7);
-        ctx.lineWidth = lw(1.5);
+  // ---------- the breadcrumb: where in the model this is ----------
+  function crumbs() {
+    const items = ['words', 'attention', 'feed-forward', 'next word'];
+    const o: TextOpt = { size: 12, colour: ink(0.45) }, oh: TextOpt = { size: 12, weight: 700, colour: ink(0.85) };
+    const sep = '  →  ', pad = 8;
+    const ws = items.map((s) => widthOf(s, s === 'attention' ? oh : o) + (s === 'attention' ? 2 * pad : 0));
+    let x = 972 - ws.reduce((a, b) => a + b, 0) - widthOf(sep, o) * (items.length - 1);
+    const y = 30;
+    items.forEach((s, k) => {
+      if (k) x += put(sep, x, y, o);
+      if (s === 'attention') {
+        const h = fpx(12) + 8;
         ctx.beginPath();
-        ctx.moveTo(x - cw / 2 + 6, y);
-        ctx.lineTo(x + cw / 2 - 6, y);
-        ctx.stroke();
-      }
-      ctx.restore();
-      if (!isA && a > 0.5) hits.push({ kind: 'word', i: j, x0: x - cw / 2, y0: y - h / 2, x1: x + cw / 2, y1: y + h / 2 });
-    });
-  }
-
-  function drawBeams(words: string[], vis: number[], ai: number, lean: number) {
-    const top = G.chip - chipH() / 2 - 3, room = top - G.ask - (compact ? 30 : 34), ax = xs[ai];
-    words.forEach((w, j) => {
-      const a = vis[j];
-      if (a < 0.004) return;
-      const col = wordC(w, lean);
-      ctx.strokeStyle = withAlpha(col, 0.25 + 0.6 * a);
-      ctx.lineWidth = lw(1 + 9 * a);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      if (j === ai) {
-        const r = compact ? 24 : 14;
-        ctx.moveTo(ax - r, top);
-        ctx.bezierCurveTo(ax - r, top - room * 0.8, ax + r, top - room * 0.8, ax + r, top);
-      } else {
-        const x0 = xs[j], dx = ax - x0, x1 = ax - Math.sign(dx) * (compact ? 26 : 16);
-        const hgt = Math.min(room, 14 + 0.35 * Math.abs(dx));
-        ctx.moveTo(x0, top);
-        ctx.quadraticCurveTo((x0 + x1) / 2, top - 2 * hgt, x1, top);
-      }
-      ctx.stroke();
-      ctx.lineCap = 'butt';
-    });
-  }
-
-  const roleText = (w: string) => VOCAB[w].is.map((r) => (compact && r === 'small word' ? 'small' : r)).join(compact ? '+' : ' + ');
-
-  function drawKeys(words: string[], T: number, a: number) {
-    words.forEach((w, j) => {
-      const b = a * beat(T, 3 + 0.25 * j, 3.5 + 0.25 * j);
-      if (b <= 0.01) return;
-      put(roleText(w), xs[j], G.key, { size: 13, weight: 600, align: 'center', colour: VOCAB[w].is[0] === 'small word' ? ink(0.5) : ink(0.8), alpha: b });
-    });
-  }
-
-  function drawScores(words: string[], p: Pass, hidden: boolean[], open: number, a: number, clickable: boolean) {
-    if (a <= 0.01) return;
-    const best = Math.max(...p.scores.filter((_, j) => !hidden[j]));
-    words.forEach((w, j) => {
-      const s = num(p.scores[j]), o: TextOpt = { size: 14, weight: 700, mono: true };
-      const pw = Math.max(widthOf(s, o) + (compact ? 30 : 20), compact ? 70 : 40), ph = fpx(14) + (compact ? 16 : 10);
-      const x = xs[j], y = G.score, on = open === j, top = p.scores[j] === best && !hidden[j];
-      ctx.save();
-      ctx.globalAlpha = a * (hidden[j] ? 0.35 : 1);
-      rr(x - pw / 2, y - ph / 2, pw, ph, ph / 2);
-      ctx.fillStyle = on ? withAlpha(ACC(), 0.22) : top ? withAlpha(ACC(), 0.1) : ink(0.03);
-      ctx.fill();
-      ctx.strokeStyle = on ? ACC() : ink(clickable ? 0.3 : 0.15);
-      ctx.lineWidth = lw(on ? 1.8 : 1);
-      ctx.stroke();
-      put(s, x, y, { ...o, align: 'center', colour: top || on ? ACC() : ink(0.8) });
-      ctx.restore();
-      if (clickable) hits.push({ kind: 'score', i: j, x0: x - colW(words.length) / 2 + 4, y0: y - ph / 2 - 4, x1: x + colW(words.length) / 2 - 4, y1: y + ph / 2 + 4 });
-    });
-  }
-
-  function drawShares(words: string[], vis: number[], hidden: boolean[], lean: number, a: number) {
-    if (a <= 0.01) return;
-    const bw = colW(words.length) - (compact ? 30 : 36);
-    words.forEach((w, j) => {
-      const x = xs[j], y = G.share, col = wordC(w, lean);
-      ctx.save();
-      ctx.globalAlpha = a;
-      if (hidden[j]) {
-        put('hidden', x, y, { size: 13, align: 'center', colour: ink(0.45) });
-        ctx.restore();
-        return;
-      }
-      put(pct(vis[j]), x, y - (compact ? 0 : 5), { size: 14, weight: 700, mono: true, align: 'center', colour: vis[j] >= 0.1 ? col : ink(0.6) });
-      if (!compact) {
-        rr(x - bw / 2, y + 9, bw, 4, 2);
+        ctx.roundRect(x, y - h / 2, ws[k], h, h / 2);
         ctx.fillStyle = ink(0.08);
         ctx.fill();
-        rr(x - bw / 2, y + 9, bw * vis[j], 4, 2);
-        ctx.fillStyle = col;
-        ctx.fill();
+        put(s, x + pad, y, oh);
+      } else put(s, x, y, o);
+      x += ws[k];
+    });
+  }
+
+  // ---------- the sentence ----------
+  function drawSentence(words: string[], hidden: boolean[], lean: number, aV: number) {
+    const y = G.sentY, size = compact ? 34 : 24, px = fpx(size);
+    words.forEach((w, j) => {
+      const isA = w === 'apple', o: TextOpt = { size, weight: isA ? 700 : 600 };
+      ctx.save();
+      ctx.globalAlpha = hidden[j] ? 0.3 : 1;
+      const wd = put(w, sx[j], y, { ...o, colour: isA ? appleC(lean) : ink(0.88) });
+      if (hidden[j]) {
+        ctx.fillStyle = ink(0.8);
+        ctx.fillRect(sx[j], y, wd, lw(1.5));
       }
       ctx.restore();
+      // the words apple takes something from
+      const [f, g] = valueOf(w), pull = isA || hidden[j] ? 0 : sm[j] * Math.abs(f - g);
+      if (pull > 0.06 && aV > 0.01) {
+        ctx.fillStyle = withAlpha(wordC(w), aV);
+        ctx.fillRect(sx[j], y + px * 0.62, wd, lw(2.5));
+      }
     });
   }
-
-  function valueText(w: string) {
-    const [f, g] = valueOf(w);
-    if (!f && !g) return compact ? 'none' : 'nothing';
-    if (f && g) return compact ? 'both ½' : `both ${num(f)}`;
-    return f ? `fruit ${num(f)}` : `gadget ${num(g)}`;
-  }
-  function drawValues(words: string[], a: number) {
-    if (a <= 0.01) return;
-    words.forEach((w, j) => {
-      const t = valueText(w), none = !valueOf(w)[0] && !valueOf(w)[1];
-      put(t, xs[j], G.val, { size: 13, weight: 600, align: 'center', colour: none ? ink(0.45) : wordC(w), alpha: a });
-    });
-  }
-
-  /** Chapter 4: the whole attention, 100%, cut into the shares. */
-  function drawWhole(words: string[], vis: number[], order: number[], y: number, lean: number) {
-    const x0 = G.xL - (compact ? 0 : 20), x1 = G.xR, h = compact ? 46 : 28;
-    put(compact ? 'all of apple’s attention: 100%' : 'all of apple’s attention, 100%, cut into the shares', x0, y - (compact ? 44 : 24), { size: 13, colour: ink(0.55) });
-    rr(x0, y - h / 2, x1 - x0, h, 6);
-    ctx.fillStyle = ink(0.05);
-    ctx.fill();
-    ctx.save();
-    rr(x0, y - h / 2, x1 - x0, h, 6);
-    ctx.clip();
-    let x = x0;
+  /** Where each word starts in the sentence, for the order they stand in. */
+  function sentenceX(words: string[], order: number[]) {
+    const size = compact ? 34 : 24, sp = widthOf(' ', { size, weight: 600 });
+    const ws = words.map((w) => widthOf(w, { size, weight: w === 'apple' ? 700 : 600 }));
+    let x = 500 - (ws.reduce((a, b) => a + b, 0) + sp * (words.length - 1)) / 2;
+    const at = words.map(() => 0);
     for (const j of order) {
-      const wd = (x1 - x0) * vis[j];
-      if (wd < 0.5) continue;
-      const col = wordC(words[j], lean);
-      ctx.fillStyle = withAlpha(col, 0.75);
-      ctx.fillRect(x, y - h / 2, wd, h);
-      ctx.fillStyle = inv(0.9);
-      ctx.fillRect(x + wd - 1, y - h / 2, 2, h);
-      const label = `${words[j]} ${pct(vis[j])}`;
-      if (widthOf(label, { size: 13, weight: 700 }) + 12 < wd) put(label, x + wd / 2, y, { size: 13, weight: 700, align: 'center', colour: inv(0.95) });
-      x += wd;
+      at[j] = x;
+      x += ws[j] + sp;
     }
-    ctx.restore();
-    if (!compact) put('the small words and apple itself get the thin slivers', x0, y + h / 2 + 22, { size: 12, colour: ink(0.45) });
+    return at;
   }
 
-  /** How one word's score is counted: question × label, place by place. */
-  function drawNumbers(r: Rect, j: number, words: string[], p: Pass, closable: boolean) {
-    const w = words[j], k = p.keys[j], q = p.q, prod = q.map((x, i) => x * k[i]);
-    rr(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0, 12);
+  // ---------- lines and chips ----------
+  /** A line from one side to the other, drawn as far as `u` of its length. */
+  function wire(x0: number, y0: number, x1: number, y1: number, u = 1) {
+    const xm = (x0 + x1) / 2, n = 28;
+    ctx.beginPath();
+    for (let k = 0; k <= n; k++) {
+      const t = (u * k) / n, a = (1 - t) ** 3, b = 3 * (1 - t) ** 2 * t, c = 3 * (1 - t) * t * t, d = t ** 3;
+      const x = a * x0 + (b + c) * xm + d * x1, y = (a + b) * y0 + (c + d) * y1;
+      if (k) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  }
+  function chip(w: string, x: number, y: number, o: { colour?: string; hidden?: boolean; hot?: boolean } = {}) {
+    const to: TextOpt = { size: 16, weight: o.colour ? 700 : 600 };
+    const cw = widthOf(w, to) + (compact ? 30 : 24), h = chipH();
+    ctx.save();
+    ctx.globalAlpha = o.hidden ? 0.4 : 1;
+    ctx.beginPath();
+    ctx.roundRect(x - cw / 2, y - h / 2, cw, h, 8);
     ctx.fillStyle = bg();
     ctx.fill();
-    ctx.fillStyle = withAlpha(ACC(), 0.06);
+    ctx.fillStyle = o.colour ? withAlpha(o.colour, 0.16) : ink(o.hot ? 0.1 : 0.05);
     ctx.fill();
-    ctx.strokeStyle = withAlpha(ACC(), 0.8);
-    ctx.lineWidth = lw(1.5);
+    if (o.hidden) ctx.setLineDash(compact ? [9, 8] : [4, 4]);
+    ctx.strokeStyle = o.colour ?? ink(o.hot ? 0.55 : 0.28);
+    ctx.lineWidth = lw(o.colour ? 1.8 : 1.2);
     ctx.stroke();
-    if (closable) hits.push({ kind: 'close', i: j, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 });
-    const nonzero = prod.map((v, i) => [v, i] as const).filter(([v]) => v !== 0);
-    const terms = (nonzero.length ? nonzero.map(([v]) => num(v)) : ['0']).join(' + ').replace(/\+ −/g, '− ');
-    const sum = nonzero.length > 1 ? `${terms} = ${num(p.scores[j])}` : num(p.scores[j]);
-    if (!compact) {
-      const y0 = r.y0, cx = (i: number) => r.x0 + 330 + i * 124, lx = r.x0 + 236;
-      put(`How the score of “${w}” is counted`, r.x0 + 20, y0 + 22, { size: 15, weight: 700, colour: ink(0.9) });
-      if (closable) put('click to close', r.x1 - 18, y0 + 22, { size: 12, align: 'right', colour: ink(0.45) });
-      ROLES.forEach((role, i) => put(role, cx(i), y0 + 50, { size: 13, weight: k[i] ? 700 : 500, align: 'center', colour: k[i] ? ink(0.85) : ink(0.5) }));
-      const rows: [string, number[], number, string][] = [
-        ['apple asks for', q, y0 + 78, ACC()],
-        [`“${w}” is`, k, y0 + 104, ink(0.9)],
-        ['multiplied', prod, y0 + 130, ink(0.9)],
-      ];
-      for (const [lab, vals, y, col] of rows) {
-        put(lab, lx, y, { size: 13, align: 'right', colour: ink(0.6) });
-        vals.forEach((v, i) => {
-          if (lab === 'multiplied' && v) {
-            rr(cx(i) - 22, y - 12, 44, 24, 6);
-            ctx.fillStyle = withAlpha(ACC(), 0.25);
-            ctx.fill();
-          }
-          put(num(v), cx(i), y, { size: 15, mono: true, weight: v ? 700 : 400, align: 'center', colour: v ? col : ink(0.3) });
-        });
-      }
-      put(`Add up the bottom row: ${sum}. That is the score of “${w}”.`, r.x0 + 20, y0 + 160, { size: 14, weight: 600, colour: ink(0.85) });
-      return;
+    ctx.setLineDash([]);
+    put(w, x, y, { ...to, align: 'center', colour: o.colour ?? ink(0.9) });
+    ctx.restore();
+  }
+  /** "key" in ink, then what it is in plain words. */
+  function heading(term: string, gloss: string, x: number, y: number, align: 'left' | 'right' | 'center') {
+    const o1: TextOpt = { size: 13, weight: 700, colour: ink(0.8) }, o2: TextOpt = { size: 13, colour: ink(0.45) };
+    const g = compact ? '' : `  ${gloss}`, w1 = widthOf(term, o1), w2 = widthOf(g, o2);
+    const x0 = align === 'left' ? x : align === 'right' ? x - w1 - w2 : x - (w1 + w2) / 2;
+    put(term, x0, y, o1);
+    if (g) put(g, x0 + w1, y, o2);
+  }
+  const roleText = (w: string) => (compact && VOCAB[w].is[0] === 'small word' ? 'small' : VOCAB[w].is[0]);
+  function valueText(w: string) {
+    const [f, g] = valueOf(w);
+    return !f && !g ? '' : f && g ? 'both' : f ? 'fruit' : 'gadget';
+  }
+
+  // ---------- the scale apple slides along ----------
+  const scaleY = (lean: number) => G.cy - Math.max(-1, Math.min(1, lean)) * G.mh;
+  function drawScale(lean: number) {
+    const x = G.xm, top = G.cy - G.mh, bot = G.cy + G.mh, y = scaleY(lean);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = lw(3);
+    for (const [y0, y1, c] of [[top, G.cy, fruitC()], [G.cy, bot, gadgetC()]] as [number, number, string][]) {
+      ctx.strokeStyle = withAlpha(c, 0.35);
+      ctx.beginPath();
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x, y1);
+      ctx.stroke();
     }
-    const y0 = r.y0, cx = (i: number) => r.x0 + 210 + i * 140;
-    const short = (s: string) => (s === 'small word' ? 'small' : s === 'describes' ? 'descr.' : s);
-    ROLES.forEach((role, i) => put(short(role), cx(i), y0 + 26, { size: 13, weight: k[i] ? 700 : 500, align: 'center', colour: k[i] ? ink(0.85) : ink(0.5) }));
-    const rows: [string, number[], number, string][] = [
-      ['asks', q, y0 + 64, ACC()],
-      [w, k, y0 + 100, ink(0.9)],
-      ['×', prod, y0 + 136, ink(0.9)],
-    ];
-    for (const [lab, vals, y, col] of rows) {
-      put(lab, r.x0 + 16, y, { size: 13, colour: ink(0.6) });
-      vals.forEach((v, i) => put(num(v), cx(i), y, { size: 15, mono: true, weight: v ? 700 : 400, align: 'center', colour: v ? col : ink(0.3) }));
-    }
-    put(`= ${num(p.scores[j])}`, r.x1 - 20, y0 + 136, { size: 15, weight: 700, mono: true, align: 'right', colour: ACC() });
+    ctx.lineCap = 'butt';
+    const gap = fpx(14) * 0.5 + lw(12);
+    put('fruit', x, top - gap, { size: 14, weight: 700, align: 'center', colour: fruitC() });
+    put('gadget', x, bot + gap, { size: 14, weight: 700, align: 'center', colour: gadgetC() });
+    // halfway, where apple starts
+    ctx.beginPath();
+    ctx.arc(x, G.cy, lw(7), 0, Math.PI * 2);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.strokeStyle = ink(0.4);
+    ctx.lineWidth = lw(1.2);
+    ctx.stroke();
+    // apple, where the words leave it
+    ctx.beginPath();
+    ctx.arc(x, y, lw(10), 0, Math.PI * 2);
+    ctx.fillStyle = appleC(lean);
+    ctx.fill();
+    ctx.strokeStyle = inv(0.95);
+    ctx.lineWidth = lw(2);
+    ctx.stroke();
+    if (!compact) put('apple', x + 20, y, { size: 15, weight: 700, colour: appleC(lean) });
+  }
+
+  // ---------- the line that reads one word out ----------
+  const KIND: Record<string, string> = {
+    action: 'an action', describes: 'a describing word', place: 'a place', thing: 'a thing', 'small word': 'a small word',
+  };
+  function drawReading(j: number, words: string[], p: Pass, hidden: boolean[]) {
+    const w = words[j], role = VOCAB[w].is[0], q = p.q[ROLES.indexOf(role)];
+    let a: string, b: string;
+    if (compact) a = `“${w}” · ${role}`;
+    else a = `“${w}” is ${KIND[role]}, and apple ${q > 0 ? 'asks for those' : q < 0 ? 'turns those down' : 'does not ask for those'}`;
+    if (hidden[j]) b = compact ? 'hidden' : 'hidden · click to bring it back';
+    else b = compact ? `score ${num(p.scores[j])} → ${pct(p.shares[j])}` : `score ${num(p.scores[j])} → ${pct(p.shares[j])} of apple’s attention`;
+    const oa: TextOpt = { size: 15, weight: 600, colour: ink(0.88) };
+    const ob: TextOpt = { size: 15, weight: 600, colour: !hidden[j] && p.shares[j] >= 0.1 ? ink(0.88) : ink(0.5) };
+    const sep = '   ·   ';
+    let x = 500 - (widthOf(a, oa) + widthOf(sep, oa) + widthOf(b, ob)) / 2;
+    x += put(a, x, G.readY, oa);
+    x += put(sep, x, G.readY, { ...oa, colour: ink(0.3) });
+    put(b, x, G.readY, ob);
   }
 
   // ---------- result strip and equation ----------
@@ -731,7 +374,7 @@ import { SENTENCES } from '../../../lib/attention';
     const s = lean > 0 ? 'fruit' : 'gadget';
     return Math.abs(lean) > 0.6 ? s : `mostly ${s}`;
   }
-  function panelText(words: string[], p: Pass, hidden: boolean[], open: number) {
+  function panelText(words: string[], p: Pass, hidden: boolean[], focus: number) {
     const lean = leanOf(p.after), ai = words.indexOf('apple');
     const others = words.map((w, j) => ({ w, j, a: p.shares[j] })).filter((o) => o.j !== ai && !hidden[o.j]).sort((x, y) => y.a - x.a);
     const top = others[0];
@@ -751,10 +394,10 @@ import { SENTENCES } from '../../../lib/attention';
     });
     const col = appleC(lean);
     let live: string;
-    if (open >= 0 && open < words.length) {
-      const k = p.keys[open];
+    if (focus >= 0 && focus < words.length) {
+      const k = p.keys[focus];
       const terms = p.q.map((x, i) => (k[i] ? `${num(x).replace('−', '-')}\\cdot ${k[i]}` : '')).filter(Boolean);
-      live = `q\\cdot k_{\\text{${words[open]}}} = ${terms.length ? terms.join(' + ') : '0'} = ${num(p.scores[open]).replace('−', '-')}`;
+      live = `q\\cdot k_{\\text{${words[focus]}}} = ${terms.length ? terms.join(' + ') : '0'} = ${num(p.scores[focus]).replace('−', '-')}`;
     } else {
       const ranked = words.map((w, j) => ({ w, a: p.shares[j] })).filter((o) => o.a > 0).sort((x, y) => y.a - x.a);
       const terms = ranked.slice(0, 3).map((o) => `${fixed(o.a, 2)}\\,\\textcolor{${wordC(o.w, lean)}}{v_{\\text{${o.w}}}}`);
@@ -766,48 +409,124 @@ import { SENTENCES } from '../../../lib/attention';
     });
   }
 
+  // ---------- loop ----------
+  function frame() {
+    light = isLight(canvas);
+    compact = isCompact(canvas);
+    G = compact ? PHONE : DESK;
+    const now = performance.now(), dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0;
+    lastNow = now;
+    const age = (now - S.since) / 1000;
+    const words = byId(S.sent).words, N = words.length, ai = words.indexOf('apple');
+    const hidden = words.map((_, j) => S.hidden.has(j));
+    const p = attend(words, hidden, S.picky);
+    const focus = S.hover >= 0 ? S.hover : S.pin;
+
+    // where each word stands, eased when shuffled; the shares, eased when a word is hidden
+    const step = rowStep(N);
+    const yT = words.map((_, j) => G.cy + (S.order.indexOf(j) - (N - 1) / 2) * step), xT = sentenceX(words, S.order);
+    const key = `${S.sent}|${compact}`;
+    if (key !== posKey) {
+      ys = yT.slice();
+      sx = xT.slice();
+      if (!posKey.startsWith(S.sent + '|')) sm = p.shares.slice();
+      posKey = key;
+    }
+    const kp = 1 - Math.exp(-dt * 7), ks = 1 - Math.exp(-dt * 6);
+    ys = ys.map((y, j) => y + (yT[j] - y) * kp);
+    sx = sx.map((x, j) => x + (xT[j] - x) * kp);
+    sm = sm.map((v, j) => v + (p.shares[j] - v) * ks);
+
+    // one pass, left to right: the question reaches the keys, the shares show, the values flow in
+    const aQ = beat(age, 0.2, 0.9), aS = beat(age, 0.8, 1.2), aV = beat(age, 1.1, 1.8), aO = beat(age, 1.7, 2.4);
+    const lean = leanOf(mixIn(words, sm.map((v) => v * aO)));
+
+    ctx.clearRect(0, 0, W, canvas.height);
+    if (!compact) crumbs();
+    drawSentence(words, hidden, lean, aV);
+    // the headings sit just above the picture, however many rows it has
+    const headY = Math.min(G.cy - ((N - 1) / 2) * step - G.headGap, G.cy - G.mh - G.headGap - fpx(14));
+    heading('query', 'what apple asks for', G.xq, headY, 'center');
+    heading('key', 'what each word is', G.xKey, headY, 'right');
+    heading('value', 'what it hands over', G.xShare, headY, compact ? 'right' : 'left');
+
+    // each row's lines stop at its key and start again after its value
+    const keyO: TextOpt = { size: 14, weight: 600 }, shareO: TextOpt = { size: 14, weight: 700, mono: true };
+    const cws = words.map((w) => widthOf(w, { size: 16, weight: w === 'apple' ? 700 : 600 }) + (compact ? 30 : 24));
+    const keyR = words.map((_, j) => (compact ? G.xWord - cws[j] / 2 - 20 : G.xKey));
+    const xb = words.map((w, j) => keyR[j] - widthOf(roleText(w), keyO) - lw(10));
+    const xc = words.map((w) =>
+      compact ? G.xShare + lw(8) : (valueText(w) ? G.xVal + widthOf(valueText(w), keyO) : G.xShare + widthOf('100%', shareO)) + 12);
+    const dotY = scaleY(lean), xd = G.xm - lw(15);
+
+    // the lines: every one faintly, then the ones that count on top
+    ctx.lineCap = 'round';
+    words.forEach((w, j) => {
+      const hot = focus === j;
+      ctx.strokeStyle = ink(hot ? 0.45 : 0.13);
+      ctx.lineWidth = lw(hot ? 1.6 : 1.2);
+      if (hidden[j]) ctx.setLineDash(compact ? [8, 10] : [3, 6]);
+      wire(G.xa, G.cy, xb[j], ys[j]);
+      wire(xc[j], ys[j], xd, dotY);
+      ctx.setLineDash([]);
+    });
+    words.forEach((w, j) => {
+      if (hidden[j]) return;
+      const s = p.scores[j];
+      if (s > 0 && aQ > 0.01) {
+        ctx.strokeStyle = ink(Math.min(0.8, 0.3 + 0.14 * s));
+        ctx.lineWidth = lw(1 + 0.9 * Math.min(s, 5));
+        wire(G.xa, G.cy, xb[j], ys[j], aQ);
+      }
+      if (sm[j] > 0.004 && aV > 0.01) {
+        ctx.strokeStyle = withAlpha(wordC(w, lean), 0.35 + 0.6 * sm[j]);
+        ctx.lineWidth = lw(1 + 10 * sm[j]);
+        wire(xc[j], ys[j], xd, dotY, aV);
+      }
+    });
+    ctx.lineCap = 'butt';
+
+    // apple and what it asks for
+    const qh = chipH();
+    chip('apple', G.xq, G.cy, { colour: appleC(lean) });
+    const wants = ROLES.filter((_, i) => QUESTION[i] > 0), fr = focus >= 0 ? VOCAB[words[focus]].is[0] : '';
+    const ly = G.cy + qh / 2 + fpx(13) * 0.5 + lw(12), lh = fpx(13) * 1.45;
+    put('asks for', G.xq, ly, { size: 13, align: 'center', colour: ink(0.45) });
+    wants.forEach((r, k) => {
+      put(r, G.xq, ly + (k + 1) * lh, {
+        size: 13, weight: 600, align: 'center',
+        colour: S.picky <= 0 ? ink(0.3) : fr === r ? ink(0.95) : ink(focus >= 0 ? 0.5 : 0.75),
+      });
+    });
+
+    // one row per word: its key, the word, its share, its value
+    words.forEach((w, j) => {
+      const y = ys[j], isA = j === ai, hot = focus === j, fits = p.scores[j] > 0;
+      const dim = hidden[j] ? 0.35 : 1;
+      chip(w, G.xWord, y, { colour: isA ? appleC(lean) : undefined, hidden: hidden[j], hot });
+      put(roleText(w), keyR[j], y, { ...keyO, align: 'right', colour: fits || hot ? ink(0.88) : ink(0.45), alpha: dim });
+      if (hidden[j]) return;
+      const strong = sm[j] >= 0.1, col = wordC(w, lean);
+      put(pct(sm[j]), G.xShare, y, { ...shareO, align: compact ? 'right' : 'left', colour: strong ? col : ink(0.45), alpha: aS });
+      if (!compact) put(valueText(w), G.xVal, y, { ...keyO, colour: strong ? col : withAlpha(col, 0.7), alpha: aS });
+    });
+
+    drawScale(lean);
+    if (focus >= 0 && focus < N) drawReading(focus, words, p, hidden);
+    panelText(words, p, hidden, focus);
+    requestAnimationFrame(frame);
+  }
+
   // ---------- controls ----------
-  /** The reader takes over from where the tour was. */
-  function adopt(now = performance.now()) {
-    if (S.mine) return;
-    S.sent = cur.sent;
-    S.picky = cur.picky;
-    setPicky(cur.picky);
-    S.hidden = new Set(cur.hidden);
-    S.order = cur.order.slice();
-    S.open = cur.open;
-    S.since = now - cur.age * 1000;
-    S.mine = true;
-  }
-  function resetControls() {
-    S.picky = 1;
-    setPicky(1);
-    S.hidden = new Set();
-    S.order = ident(byId(S.sent).words.length);
-    S.open = -1;
-  }
-  /** Things the current chapter cannot show: carry the state over to Try it. */
-  function toExplore() {
-    if (st.chapter() === LAST) return;
-    adopt();
-    keep = true;
-    st.go(LAST);
-  }
   function choose(id: string) {
-    adopt();
     S.sent = id;
     S.since = performance.now();
     S.hidden = new Set();
     S.order = ident(byId(id).words.length);
-    S.open = -1;
-    if (st.chapter() === 1) toExplore();
+    S.hover = S.pin = -1;
   }
   const sents = segmented('sent', (id) => choose(id));
-  const setPicky = slider('picky', (v) => {
-    adopt();
-    S.picky = v;
-    if (st.chapter() < 2) toExplore();
-  }, (v) => `×${v.toFixed(1)}`);
+  const setPicky = slider('picky', (v) => { S.picky = v; }, (v) => `×${v.toFixed(1)}`);
   function shuffle() {
     const o = S.order;
     if (o.length < 2) return;
@@ -819,159 +538,56 @@ import { SENTENCES } from '../../../lib/attention';
       }
     } while (o.join() === before);
   }
-  el('shuffle').addEventListener('click', () => {
-    adopt();
-    shuffle();
-    if (st.chapter() < 2) toExplore();
+  el('shuffle').addEventListener('click', shuffle);
+  el('reset').addEventListener('click', () => {
+    choose(S.sent);
+    S.picky = 1;
+    setPicky(1);
   });
-
-  const st = story({
-    chapters,
-    enter(i) {
-      if (i === LAST) {
-        if (!keep) {
-          S.sent = 'ate';
-          resetControls();
-          S.since = performance.now() - 9000;
-        }
-        keep = false;
-        S.mine = true;
-      } else {
-        S.mine = false;
-        resetControls();
-      }
-    },
-    relevant: (i) => (i === LAST ? null : i < 2 ? ['sent'] : ['sent', 'picky', 'shuffle']),
-    frame,
-  });
-
-  // ---------- loop ----------
-  function frame(ch: number, t: number) {
-    light = isLight(canvas);
-    compact = isCompact(canvas);
-    G = compact ? PHONE : DESK;
-    const now = performance.now(), dt = lastNow ? Math.min(0.05, (now - lastNow) / 1000) : 0;
-    lastNow = now;
-    const user = ch === LAST || st.manual();
-    if (user) adopt(now);
-    else if (S.mine) {
-      S.mine = false;
-      resetControls();
-    }
-    cur = user ? { sent: S.sent, picky: S.picky, hidden: S.hidden, order: S.order, open: S.open, age: (now - S.since) / 1000 } : tourAt(ch, t);
-    if (cur.sent !== shownSent) {
-      shownSent = cur.sent;
-      sents.select(cur.sent);
-    }
-    const words = byId(cur.sent).words, N = words.length, ai = words.indexOf('apple');
-    const hidden = words.map((_, j) => cur.hidden.has(j));
-    const p = attend(words, hidden, cur.picky);
-    const T = user ? 99 : t;
-    // where each word stands, eased when shuffled; the shares as drawn
-    const key = `${cur.sent}|${compact}`;
-    const target = words.map((_, j) => colX(cur.order.indexOf(j), N));
-    if (key !== posKey) {
-      xs = target.slice();
-      if (!posKey.startsWith(cur.sent + '|')) sm = words.map(() => 0);
-      posKey = key;
-    }
-    const kx = 1 - Math.exp(-dt * 7);
-    xs = xs.map((x, j) => x + (target[j] - x) * kx);
-    let vis: number[];
-    if (user) {
-      const k = 1 - Math.exp(-dt * 5);
-      sm = sm.map((v, j) => v + (p.shares[j] - v) * k);
-      vis = sm;
-    } else {
-      const g = ch === 3 ? beat(t, 1, 3.5) : 1;
-      vis = p.shares.map((a) => a * g);
-      sm = vis.slice();
-    }
-    const flow = user ? 1 : ch === 4 ? beat(cur.age, 1.8, 4.3) : 1;
-    const lean = leanOf(mixIn(words, vis.map((v) => v * flow)));
-
-    hits = [];
-    ctx.clearRect(0, 0, W, canvas.height);
-    headline(ctx, ink, {
-      index: ch, count: chapters.length, title: chapters[ch].title, body: chapters[ch].body,
-      t: user ? Math.max(t, 2) : t, width: 680, manual: ch !== LAST && st.manual(),
-    });
-    panelText(words, p, hidden, ch === 2 || ch === LAST ? cur.open : -1);
-    if (ch === 0) return drawDiagram(words, p, T);
-    if (ch === 1) return drawProblem(T);
-
-    // chapters 3 to 6: the sentence and its rows, one more row each chapter
-    const aChip = beat(T, 0, 0.6), aAsk = beat(T, 0.6, 1.2), nQ = ch > 2 ? 1 : beat(T, 2.2, 2.8);
-    const nK = ch > 2 ? 1 : beat(T, 5, 5.6), aScore = ch > 2 ? 1 : beat(T, 6.5, 7.1);
-    const aShare = ch >= 3 ? 1 : 0, aVal = ch === 4 ? beat(T, 0.5, 1.2) : ch > 4 ? 1 : 0;
-    drawAsk(p.q, aAsk, nQ);
-    if (aShare) drawBeams(words, vis, ai, lean);
-    drawChips(words, hidden, lean, aChip);
-    rowTitle(G.key, 'label', compact ? 'key' : 'the key', ch > 2 ? 1 : beat(T, 3, 3.5), nK);
-    drawKeys(words, ch > 2 ? 99 : T, 1);
-    rowTitle(G.score, 'score', compact ? 'score' : '', aScore, 0);
-    const clickable = (ch === 2 || ch === LAST) && aScore > 0.5;
-    drawScores(words, p, hidden, ch === 2 || ch === LAST ? cur.open : -1, aScore, user || ch === 2 ? clickable : false);
-    if (aShare) {
-      rowTitle(G.share, 'share', 'share', 1, 0);
-      drawShares(words, vis, hidden, lean, 1);
-    }
-    if (aVal) {
-      rowTitle(G.val, 'hands over', compact ? 'value' : 'the value', aVal, 1);
-      drawValues(words, aVal);
-    }
-    const last = aVal ? G.val : aShare ? G.share : G.score;
-    const r: Rect = { x0: compact ? 24 : 28, y0: last + G.gap, x1: compact ? 976 : 972, y1: 630 };
-    const open = ch === 2 || ch === LAST ? cur.open : -1;
-    if (open >= 0 && open < N) drawNumbers(ch === 2 ? { ...r, y0: r.y0 + (compact ? 30 : 24), y1: r.y0 + (compact ? 190 : 210) } : r, open, words, p, user);
-    else if (ch === 2 && aScore > 0.5 && !compact) put('← the better the fit, the higher the score', G.xR - 10, G.score + 34, { size: 13, align: 'right', colour: ink(0.5), alpha: aScore });
-    else if (ch === 3) drawWhole(words, vis, cur.order, r.y0 + (compact ? 90 : 64), lean);
-    else if (ch >= 4) drawMap(r, words, vis, flow, aVal);
-  }
 
   // ---------- pointer ----------
-  const local = (e: PointerEvent) => {
+  function wordAt(e: PointerEvent) {
     const r = canvas.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * (canvas.height / (canvas.width / W)) };
-  };
-  const hitAt = (q: { x: number; y: number }) => hits.find((h) => q.x >= h.x0 && q.x < h.x1 && q.y >= h.y0 && q.y < h.y1);
+    const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.width) * W;
+    const n = ys.length, reach = Math.max(chipH() / 2 + 4, rowStep(n) / 2);
+    if (x < G.xa + 40 || x > G.xm - 60) return -1;
+    return ys.findIndex((yj) => Math.abs(y - yj) < reach);
+  }
   canvas.addEventListener('pointerdown', (e) => {
-    const h = hitAt(local(e));
-    if (!h) return;
-    if (st.chapter() !== LAST) st.touch();
-    adopt();
-    if (h.kind === 'close') S.open = -1;
-    else if (h.kind === 'score') S.open = S.open === h.i ? -1 : h.i;
-    else if (S.hidden.has(h.i)) S.hidden.delete(h.i);
-    else S.hidden.add(h.i);
+    const j = wordAt(e);
+    if (j < 0) return;
+    S.pin = j;
+    if (byId(S.sent).words[j] === 'apple') return;
+    if (S.hidden.has(j)) S.hidden.delete(j);
+    else S.hidden.add(j);
   });
   canvas.addEventListener('pointermove', (e) => {
-    canvas.style.cursor = hitAt(local(e)) ? 'pointer' : '';
+    if (e.pointerType !== 'mouse') return;
+    S.hover = wordAt(e);
+    if (S.hover >= 0) S.pin = -1;
+    canvas.style.cursor = S.hover >= 0 && byId(S.sent).words[S.hover] !== 'apple' ? 'pointer' : '';
   });
+  canvas.addEventListener('pointerleave', () => { S.hover = -1; });
 
   // ---------- show me ----------
-  function scene(o: { sent: string; open?: number; picky?: number; hidden?: number[] }) {
-    S.sent = o.sent;
-    S.since = performance.now();
+  function scene(o: { sent: string; pin?: number; picky?: number; hidden?: number[] }) {
+    choose(o.sent);
+    sents.select(o.sent);
     S.hidden = new Set(o.hidden ?? []);
-    S.order = ident(byId(o.sent).words.length);
-    S.open = o.open ?? -1;
+    S.pin = o.pin ?? -1;
     S.picky = o.picky ?? 1;
     setPicky(S.picky);
-    S.mine = true;
-    keep = true;
-    st.go(LAST);
   }
   tries({
     alone: () => scene({ sent: 'alone' }),
-    count: () => scene({ sent: 'ate', open: 1 }),
+    count: () => scene({ sent: 'ate', pin: 1 }),
     mixed: () => scene({ sent: 'mixed' }),
     picky: () => scene({ sent: 'ate', picky: 0.2 }),
-    shuffle: () => { scene({ sent: 'ripe' }); setTimeout(shuffle, 900); },
-    numbers: () => scene({ sent: 'ripe', open: 5 }),
+    shuffle: () => { scene({ sent: 'ripe' }); setTimeout(shuffle, 2600); },
+    numbers: () => scene({ sent: 'ripe', pin: 5 }),
   });
 
-  st.start();
+  requestAnimationFrame(frame);
 </script>
 
 <style>
