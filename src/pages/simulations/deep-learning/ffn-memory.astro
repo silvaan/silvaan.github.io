@@ -23,14 +23,15 @@ import { SENTENCES } from '../../../lib/ffn-memory';
           width="1000"
           height="640"
           role="img"
-          aria-label="A sentence with its next word missing, above a small neural network. On the left, six inputs say what the text has. In the middle, six hidden neurons are each wired to the inputs they need, and a neuron fires only when it gets all of them. On the right, eight possible next words, each raised by the neurons wired to it. The lit path runs from the words in the text to the likeliest next word."
+          aria-label="A sentence with its next word missing, above a small neural network. On the left, six inputs say what the text has. In the middle, six hidden neurons are each wired to the inputs they need, and a neuron fires only when it gets all of them. On the right, eight possible next words, each raised by the neurons wired to it. The lit path runs from the words in the text to the likeliest next word. A second view shows the same six neurons as six rules: if the text has certain words, then raise certain next words."
         ></canvas>
       </div>
-      <Caption hint="Pick a sentence · hover a neuron to read its rule · click it to remove it, again to put it back" />
+      <Caption hint="Pick a sentence · hover a neuron to read its rule · click a neuron or a rule to remove it, again to put it back" />
       <Result label="Next word" />
     </div>
 
     <div class="sim-panel">
+      <Seg id="view" label="Show the layer as" options={[{ value: 'network', label: 'Network' }, { value: 'rules', label: 'Rules' }]} />
       <Seg id="sentence" label="Sentence" options={SENTENCES.map((s) => ({ value: s.id, label: `${s.text} …` }))} />
       <Actions>
         <button type="button" class="btn ghost" id="reset">Put every neuron back</button>
@@ -41,12 +42,18 @@ import { SENTENCES } from '../../../lib/ffn-memory';
   <Fragment slot="observe">
     <li>
       The feed-forward layer is a small network, an MLP with one hidden layer: inputs on the left, hidden neurons in
-      the middle, one output per word on the right. By the time it runs, <a href="/simulations/deep-learning/attention">attention</a>
-      has already copied “capital” and “France” over to the last word, so the inputs say what the text has. <Try id="net" label="Play it" />
+      the middle, one output per word on the right.
+      By the time it runs, <a href="/simulations/deep-learning/attention">attention</a> has already copied “capital” and “France” over
+      to the last word, so the inputs say what the text has. <Try id="net" label="Play it" />
     </li>
     <li>
       A hidden neuron is a rule. The top one is wired to France and capital, and it fires only when it gets both: its
       ring has one half for each. In “The capital of Japan is” it gets one half, so it stays off. <Try id="count" />
+    </li>
+    <li>
+      <b>Rules</b> shows the same six neurons written out: if the text has these words, then raise those next words.
+      Each rule ticks what it finds in the sentence, and the bars show which rule raised each word. Nothing else
+      changes; a neuron removed in one view is the rule removed in the other. <Try id="rules" label="Show the rules" />
     </li>
     <li>
       Every neuron that fires pushes the words it is wired to, and the pushes add. For France two neurons fire and
@@ -86,7 +93,7 @@ import { SENTENCES } from '../../../lib/ffn-memory';
   import { equation } from '../../../lib/equation';
   import { stageInk, fixed } from '../../../lib/draw';
   import { result, tries, el, segmented } from '../../../lib/panel';
-  import { withAlpha, isLight, ease, beat } from '../../../lib/story';
+  import { withAlpha, isLight, ease, beat, lerp } from '../../../lib/story';
   import { FEATURES, TOKENS, NEURONS, SENTENCES, xOf, keyOf, biasOf, valueOf, run } from '../../../lib/ffn-memory';
   import type { Pass, Sentence } from '../../../lib/ffn-memory';
 
@@ -99,15 +106,19 @@ import { SENTENCES } from '../../../lib/ffn-memory';
 
   const canvas = el('ffn') as HTMLCanvasElement;
   const { ctx, W } = setupCanvas(canvas);
-  const { ink, bg } = stageInk(canvas);
+  const { ink, inv, bg } = stageInk(canvas);
   const setEq = equation();
   const setResult = result();
   let light = isLight(canvas);
   /** A phone shows the stage at a third of its size, so it gets its own, sparser picture. */
   let compact = false;
 
-  /** The one colour of the picture: whatever is lit. */
+  /** The one colour of the network: whatever is lit. */
   const ACC = () => (light ? '#b45309' : '#fbbf24');
+  /** As rules, each one has its own colour, so the bars can say which rule raised a word. */
+  const RULE_DARK = ['#7c8cff', '#fbbf24', '#f472b6', '#5eead4', '#60a5fa', '#c084fc'];
+  const RULE_LIGHT = ['#4f5bd5', '#d97706', '#db2777', '#0d9488', '#2563eb', '#9333ea'];
+  const mc = (i: number) => (light ? RULE_LIGHT : RULE_DARK)[i];
   const byId = (id: string) => SENTENCES.find((s) => s.id === id) ?? SENTENCES[0];
   const fIndex = (f: string) => FEATURES.indexOf(f as (typeof FEATURES)[number]);
   /** Integers as integers, halves with one decimal, and a real minus sign. */
@@ -119,6 +130,8 @@ import { SENTENCES } from '../../../lib/ffn-memory';
 
   // ---------- state ----------
   const S = {
+    /** the layer drawn as a network, or written out as rules */
+    view: 'network' as 'network' | 'rules',
     sentence: 'france',
     /** performance.now() when the sentence was set: the pass plays from then on */
     since: performance.now(),
@@ -126,14 +139,14 @@ import { SENTENCES } from '../../../lib/ffn-memory';
     off: new Set<number>(),
     /** when each neuron was last taken out or put back, for the animation */
     offAt: NEURONS.map(() => -Infinity),
-    /** the neuron under the pointer, or -1 */
+    /** the neuron (or its rule) under the pointer, or -1 */
     hover: -1,
     /** the neuron a "show me" button or a tap points at, or -1 */
     pin: -1,
   };
 
   // ---------- text ----------
-  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number };
+  type TextOpt = { size?: number; weight?: number; colour?: string; align?: CanvasTextAlign; mono?: boolean; alpha?: number; halo?: string };
   /** A logical size that never shows under the readable floor. */
   const fpx = (size: number) => textPx(canvas, size, compact ? 9.5 : 11, compact ? 3 : 2);
   const fontOf = (o: TextOpt) => `${o.weight ?? 500} ${fpx(o.size ?? 14)}px ${o.mono ? MONO : SANS}`;
@@ -151,6 +164,12 @@ import { SENTENCES } from '../../../lib/ffn-memory';
     ctx.textAlign = o.align ?? 'left';
     ctx.textBaseline = 'middle';
     ctx.globalAlpha *= o.alpha ?? 1;
+    if (o.halo) {
+      ctx.lineWidth = 5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = o.halo;
+      ctx.strokeText(s, x, y);
+    }
     ctx.fillStyle = o.colour ?? ink(0.85);
     ctx.fillText(s, x, y);
     const w = ctx.measureText(s).width;
@@ -207,7 +226,10 @@ import { SENTENCES } from '../../../lib/ffn-memory';
   }
 
   // ---------- the sentence, with its blank ----------
-  function drawSentence(s: Sentence, aIn: number, blank: { word: string; a: number }) {
+  /** `under`: the lines under the words the layer picks up, stacked when several rules pick up the same one. */
+  type Under = { f: string; a: number; col: string };
+  let blankAt = { x: 500, y: 92 };
+  function drawSentence(s: Sentence, under: Under[], blank: { word: string; a: number }) {
     const y = G.sentY;
     const size = compact ? 34 : 24;
     const o: TextOpt = { size, weight: 600, colour: ink(0.88) };
@@ -218,16 +240,19 @@ import { SENTENCES } from '../../../lib/ffn-memory';
     let x = 500 - (ws.reduce((a, b) => a + b, 0) + sp * s.words.length + bw) / 2;
     s.words.forEach((w, k) => {
       put(w.w, x, y, o);
-      // the words the layer gets as inputs
-      if (w.f && aIn > 0.01) {
-        ctx.fillStyle = withAlpha(ACC(), aIn);
-        ctx.fillRect(x, y + px * 0.62, ws[k], lw(2.5));
+      let row = 0;
+      for (const u of under) {
+        if (u.f !== w.f || u.a <= 0.01) continue;
+        ctx.fillStyle = withAlpha(u.col, u.a);
+        ctx.fillRect(x, y + px * 0.62 + row * lw(5), ws[k], lw(2.5));
+        row++;
       }
       x += ws[k] + sp;
     });
     ctx.fillStyle = ink(0.35);
     ctx.fillRect(x, y + px * 0.62, bw, lw(1.5));
     if (blank.word && blank.a > 0.01) put(blank.word, x + bw / 2, y, { ...ob, align: 'center', alpha: blank.a });
+    blankAt = { x: x + bw / 2, y };
   }
 
   // ---------- lines and nodes ----------
@@ -317,17 +342,218 @@ import { SENTENCES } from '../../../lib/ffn-memory';
     put(b, x, G.readY, ob);
   }
 
+  // ---------- the same layer, written out as rules ----------
+  type Wall = {
+    nw: number; nh: number; cols: number; gx: number; gy: number; x0: number; y0: number;
+    labY: number; ay: number[]; wordX: number; barX: number; barW: number; bh: number; pctX: number;
+  };
+  const WALL_DESK: Wall = {
+    nw: 300, nh: 114, cols: 3, gx: 322, gy: 124, x0: 28, y0: 168,
+    labY: 452, ay: [486, 526, 566], wordX: 300, barX: 316, barW: 400, bh: 14, pctX: 730,
+  };
+  const WALL_PHONE: Wall = {
+    nw: 460, nh: 98, cols: 2, gx: 484, gy: 108, x0: 28, y0: 126,
+    labY: 0, ay: [494, 548, 602], wordX: 230, barX: 246, barW: 560, bh: 22, pctX: 822,
+  };
+  let L = WALL_DESK;
+  const slot = (i: number) => ({ x: L.x0 + (i % L.cols) * L.gx, y: L.y0 + Math.floor(i / L.cols) * L.gy });
+  /** A rule reads the sentence: one tick after another, then it lights up. */
+  const tickAt = (k: number) => 0.25 + 0.3 * k;
+  const litAt = (i: number) => 0.25 + 0.3 * NEURONS[i].needs.length;
+  /** What a rule needs, in the order the sentences say it. */
+  const needsOf = (i: number) => [...NEURONS[i].needs].sort((a, b) => Number(b === 'capital') - Number(a === 'capital'));
+  /** The words a rule raises, the strongest first. */
+  const saysOf = (i: number) =>
+    TOKENS.map((t, j) => [t as string, valueOf(NEURONS[i])[j]] as const).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  /** Where each rule's words sit this frame, so they can fly to the blank. */
+  let chips: { i: number; tok: string; x: number; y: number }[] = [];
+
+  function rr(x: number, y: number, w: number, h: number, r = 5) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, Math.max(0, w), h, r);
+  }
+  function tickBox(x: number, y: number, s: number, a: number, col: string) {
+    rr(x, y, s, s, compact ? 6 : 3);
+    if (a > 0.01) {
+      ctx.fillStyle = withAlpha(col, a);
+      ctx.fill();
+    }
+    ctx.strokeStyle = a > 0.5 ? col : ink(0.35);
+    ctx.lineWidth = lw(1.3);
+    ctx.stroke();
+    if (a <= 0.01) return;
+    ctx.strokeStyle = inv(a);
+    ctx.lineWidth = lw(2);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x + s * 0.24, y + s * 0.52);
+    ctx.lineTo(x + s * 0.43, y + s * 0.72);
+    ctx.lineTo(x + s * 0.77, y + s * 0.3);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'miter';
+  }
+
+  /** One rule: what it needs (ticked as it finds it), what it raises, and whether it matches. */
+  function drawCard(i: number, ticks: number[], lit: number, off: number) {
+    const col = mc(i), w = L.nw, h = L.nh, hot = S.hover === i, { x: px, y: py } = slot(i);
+    if (off > 0.01) {
+      // the gap it leaves
+      ctx.save();
+      ctx.globalAlpha = off;
+      rr(px, py, w, h, 10);
+      ctx.setLineDash(compact ? [10, 8] : [5, 5]);
+      ctx.strokeStyle = ink(hot ? 0.55 : 0.3);
+      ctx.lineWidth = lw(1.2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      put('removed', px + w / 2, py + h / 2 - (compact ? 0 : 10), { size: 14, align: 'center', colour: ink(0.5) });
+      if (!compact) put('click to put it back', px + w / 2, py + h / 2 + 14, { size: 12, align: 'center', colour: ink(0.42) });
+      ctx.restore();
+      if (off >= 0.99) return;
+    }
+    const dim = 0.6 + 0.4 * lit, needs = needsOf(i), says = saysOf(i);
+    const count = ticks.filter((a) => a > 0.5).length, of = needs.length;
+    ctx.save();
+    ctx.globalAlpha = 1 - off;
+    ctx.translate(px + w / 2, py + h / 2 - 34 * off);
+    ctx.rotate(-0.07 * off);
+    ctx.translate(-w / 2, -h / 2);
+    rr(0, 0, w, h, 10);
+    ctx.fillStyle = bg();
+    ctx.fill();
+    ctx.fillStyle = ink(0.035);
+    ctx.fill();
+    if (lit > 0.01) {
+      ctx.fillStyle = withAlpha(col, 0.14 * lit);
+      ctx.fill();
+    }
+    ctx.strokeStyle = withAlpha(col, Math.min(1, 0.22 + 0.68 * lit + (hot ? 0.25 : 0)));
+    ctx.lineWidth = lw(1 + 1.2 * lit);
+    ctx.stroke();
+    ctx.save();
+    rr(0, 0, w, h, 10);
+    ctx.clip();
+    ctx.fillStyle = withAlpha(col, 0.45 + 0.55 * lit);
+    ctx.fillRect(0, 0, compact ? 9 : 5, h);
+    ctx.restore();
+    if (!compact) {
+      const Y1 = 28, Y2 = 62, Y3 = 94, lab: TextOpt = { size: 12, colour: ink(0.5) };
+      const lx = Math.max(widthOf('if', lab), widthOf('then raise', lab)) + 30;
+      put('if', 20, Y1, lab);
+      let ix = lx;
+      needs.forEach((f, k) => {
+        tickBox(ix, Y1 - 7, 14, ticks[k], col);
+        ix += 20 + put(f, ix + 20, Y1, { size: 14, weight: 600, colour: ink(0.92 * dim) }) + 14;
+      });
+      put('then raise', 20, Y2, lab);
+      let cx = lx;
+      const ch = fpx(13) + 10;
+      for (const [tok, val] of says) {
+        const strong = val >= 6, o: TextOpt = { size: 13, weight: strong ? 700 : 500 };
+        const cw = widthOf(tok, o) + 14;
+        rr(cx, Y2 - ch / 2, cw, ch, ch / 2);
+        ctx.fillStyle = withAlpha(col, (strong ? 0.26 : 0.12) * (0.55 + 0.45 * lit));
+        ctx.fill();
+        put(tok, cx + cw / 2, Y2, { ...o, align: 'center', colour: ink((strong ? 0.95 : 0.72) * dim) });
+        chips.push({ i, tok, x: px + cx + cw / 2, y: py + Y2 });
+        cx += cw + 5;
+      }
+      put(`${count} of ${of} found · ${lit > 0.5 ? 'matches' : 'no match'}`, 20, Y3, { size: 12, weight: 600, colour: lit > 0.5 ? col : ink(0.5) });
+    } else {
+      const Y1 = 32, Y2 = 70;
+      let ix = 26;
+      needs.forEach((f, k) => {
+        tickBox(ix, Y1 - 13, 26, ticks[k], col);
+        ix += 36 + put(f, ix + 36, Y1, { size: 14, weight: 600, colour: ink(0.92 * dim) }) + 22;
+      });
+      put(`${count}/${of}`, w - 20, Y1, { size: 13, weight: 700, mono: true, align: 'right', colour: lit > 0.5 ? col : ink(0.55) });
+      let tx = 26 + put('→', 26, Y2, { size: 14, colour: ink(0.5) }) + 16;
+      for (const [tok, val] of says) {
+        const strong = val >= 6;
+        const tw = put(tok, tx, Y2, { size: 14, weight: strong ? 700 : 500, colour: strong ? withAlpha(col, dim) : ink(0.7 * dim) });
+        chips.push({ i, tok, x: px + tx + tw / 2, y: py + Y2 });
+        tx += tw + 20;
+      }
+    }
+    ctx.restore();
+  }
+
+  /** The three likeliest words, each bar in the colours of the rules that raised it. */
+  function drawAnswers(vis: Pass) {
+    const order = TOKENS.map((_, j) => j).filter((j) => vis.logits[j] > 0.05).sort((a, b) => vis.logits[b] - vis.logits[a]).slice(0, 3);
+    if (!compact) put('words raised by the rules that match', L.barX, L.labY, { size: 13, colour: ink(0.55) });
+    if (!order.length) {
+      put(compact ? 'no rule matches' : 'no rule matches, so nothing is raised', 500, L.ay[1], { size: 14, align: 'center', colour: ink(0.5) });
+      return;
+    }
+    const scale = L.barW / 7;
+    // a tie has no likeliest word
+    const lead = order.length < 2 || vis.logits[order[0]] - vis.logits[order[1]] > 1e-6;
+    order.forEach((j, k) => {
+      const y = L.ay[k], top = k === 0 && lead;
+      put(TOKENS[j], L.wordX, y, { size: 15, weight: top ? 700 : 500, align: 'right', colour: top ? ACC() : ink(0.8) });
+      rr(L.barX, y - L.bh / 2, L.barW, L.bh, L.bh / 2);
+      ctx.fillStyle = ink(0.07);
+      ctx.fill();
+      ctx.save();
+      rr(L.barX, y - L.bh / 2, L.barW, L.bh, L.bh / 2);
+      ctx.clip();
+      let x = L.barX;
+      for (let i = 0; i < NN; i++) {
+        const p = vis.push[i][j];
+        if (p <= 0.004) continue;
+        ctx.fillStyle = mc(i);
+        ctx.fillRect(x, y - L.bh / 2, p * scale, L.bh);
+        x += p * scale;
+      }
+      ctx.restore();
+      put(`${Math.round(vis.probs[j] * 100)}%`, L.pctX, y, { size: 13, mono: true, colour: ink(top ? 0.85 : 0.55) });
+    });
+  }
+
+  function drawWall(s: Sentence, x: number[], exact: Pass, off: number[], age: number, blank: string) {
+    const read = NEURONS.map((_, i) => beat(age, litAt(i), litAt(i) + 0.3));
+    const vis = run(x, off.map((v, i) => (1 - v) * read[i]));
+    // which words each rule has found, as far as it has read
+    const ticks = NEURONS.map((_, i) => needsOf(i).map((f, k) => (x[fIndex(f)] ? beat(age, tickAt(k), tickAt(k) + 0.15) : 0)));
+    const lit = NEURONS.map((n, i) => (exact.dot[i] > biasOf(n) ? read[i] : 0));
+    // each rule underlines the words it finds, in its colour
+    const under: Under[] = [];
+    NEURONS.forEach((_, i) => {
+      const base = (1 - off[i]) * (S.hover >= 0 && S.hover !== i ? 0.25 : 1);
+      needsOf(i).forEach((f, k) => under.push({ f, a: base * ticks[i][k] * (0.35 + 0.65 * lit[i]), col: mc(i) }));
+    });
+    drawSentence(s, under, { word: blank, a: Math.min(1, (Math.max(...vis.logits) - 0.3) / 1.2) });
+    chips = [];
+    NEURONS.forEach((_, i) => drawCard(i, ticks[i], lit[i], off[i]));
+    // the words of the rules that just lit drop into the blank
+    for (const c of chips) {
+      if (!lit[c.i] || off[c.i] > 0.5) continue;
+      const u = (age - litAt(c.i) - 0.15) / 0.75;
+      if (u <= 0 || u >= 1) continue;
+      const e = ease(u);
+      put(c.tok, lerp(c.x, blankAt.x, e), lerp(c.y, blankAt.y, e), { size: 15, weight: 700, align: 'center', colour: mc(c.i), alpha: Math.sin(Math.PI * u), halo: inv(0.8) });
+    }
+    drawAnswers(vis);
+  }
+
   // ---------- result strip and equation ----------
   function panelText(exact: Pass, focus: number) {
     const lit = exact.m.map((m, i) => [i, m] as const).filter(([, m]) => m > 0);
     const top = exact.logits.indexOf(Math.max(...exact.logits));
     const tie = exact.logits.filter((v) => Math.abs(v - exact.logits[top]) < 1e-9).length > 1;
+    const rules = S.view === 'rules', n = lit.length;
     setResult({
       // a tie names no word: "? 33% each"
       value: !lit.length ? '—' : tie ? `? ${Math.round(exact.probs[top] * 100)}% each` : `${TOKENS[top]} ${Math.round(exact.probs[top] * 100)}%`,
       colour: ACC(),
-      status: lit.length ? `${lit.length} neuron${lit.length > 1 ? 's fire' : ' fires'}` : 'no neuron fires',
-      note: lit.length ? 'Every neuron that fires adds its words. The totals decide the guess.' : 'No neuron fires, so the layer raises no word at all.',
+      status: rules
+        ? n ? `${n} rule${n > 1 ? 's match' : ' matches'}` : 'no rule matches'
+        : n ? `${n} neuron${n > 1 ? 's fire' : ' fires'}` : 'no neuron fires',
+      note: rules
+        ? n ? 'Each rule that matches adds its words. The totals decide the guess.' : 'No rule matches, so the layer raises no word at all.'
+        : n ? 'Every neuron that fires adds its words. The totals decide the guess.' : 'No neuron fires, so the layer raises no word at all.',
     });
     let live: (string | [string, string])[];
     if (focus >= 0) {
@@ -336,11 +562,13 @@ import { SENTENCES } from '../../../lib/ffn-memory';
         S.off.has(focus)
           ? `m_{${focus + 1}} = 0\\ \\text{(removed)}`
           : `m_{${focus + 1}} = \\max(0,\\,${num(exact.dot[focus])} - ${num(biasOf(n))}) = ${num(Math.max(0, exact.dot[focus] - biasOf(n)))}`,
-        ACC(),
+        rules ? mc(focus) : ACC(),
       ]];
     } else
       live = lit.length
-        ? ['\\mathrm{FFN}(x) =', [lit.map(([i, m], k) => `${k ? '+\\,' : ''}${num(m)}\\,v_{${i + 1}}`).join('\\,'), ACC()]]
+        ? rules
+          ? ['\\mathrm{FFN}(x) =', ...lit.map(([i, m], k) => [`${k ? '+' : ''}${num(m)}\\,v_{${i + 1}}`, mc(i)] as [string, string])]
+          : ['\\mathrm{FFN}(x) =', [lit.map(([i, m], k) => `${k ? '+\\,' : ''}${num(m)}\\,v_{${i + 1}}`).join('\\,'), ACC()]]
         : ['\\mathrm{FFN}(x) = 0'];
     setEq({
       rule: ['\\mathrm{FFN}(x) = W_{\\text{out}}\\,\\mathrm{ReLU}(W_{\\text{in}}x - b) =', '\\textstyle\\sum_i m_i\\,v_i'],
@@ -359,6 +587,7 @@ import { SENTENCES } from '../../../lib/ffn-memory';
     light = isLight(canvas);
     compact = isCompact(canvas);
     G = compact ? PHONE : DESK;
+    L = compact ? WALL_PHONE : WALL_DESK;
     const now = performance.now(), age = (now - S.since) / 1000;
     const s = byId(S.sentence), x = xOf(s);
     const off = NEURONS.map((_, i) => offAmt(i, now));
@@ -375,7 +604,14 @@ import { SENTENCES } from '../../../lib/ffn-memory';
 
     ctx.clearRect(0, 0, W, canvas.height);
     if (!compact) crumbs();
-    drawSentence(s, aIn, { word: any ? (tie ? '?' : TOKENS[top]) : '', a: aOut });
+    const blank = any ? (tie ? '?' : TOKENS[top]) : '';
+    if (S.view === 'rules') {
+      drawWall(s, x, exact, off, age, blank);
+      panelText(exact, focus);
+      requestAnimationFrame(frame);
+      return;
+    }
+    drawSentence(s, s.words.filter((w) => w.f).map((w) => ({ f: w.f as string, a: aIn, col: ACC() })), { word: blank, a: aOut });
 
     const head: TextOpt = { size: 13, colour: ink(0.5) };
     put('the text has', G.xi + G.ri, G.headY, { ...head, align: 'right' });
@@ -481,6 +717,14 @@ import { SENTENCES } from '../../../lib/ffn-memory';
   }
 
   // ---------- controls ----------
+  function showView(v: string) {
+    S.view = v === 'rules' ? 'rules' : 'network';
+    views.select(S.view);
+    S.since = performance.now();
+    S.hover = -1;
+    el('reset').textContent = S.view === 'rules' ? 'Put every rule back' : 'Put every neuron back';
+  }
+  const views = segmented('view', showView);
   const sentences = segmented('sentence', (id) => {
     S.sentence = id;
     S.since = performance.now();
@@ -498,6 +742,11 @@ import { SENTENCES } from '../../../lib/ffn-memory';
   function neuronAt(e: PointerEvent) {
     const r = canvas.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.width) * W;
+    if (S.view === 'rules')
+      return NEURONS.findIndex((_, i) => {
+        const p = slot(i);
+        return x >= p.x && x < p.x + L.nw && y >= p.y && y < p.y + L.nh;
+      });
     const reach = G.rh + (compact ? 6 : 11);
     return NEURONS.findIndex((_, i) => Math.hypot(x - G.xh, y - yHid(i)) < reach);
   }
@@ -518,7 +767,8 @@ import { SENTENCES } from '../../../lib/ffn-memory';
   canvas.addEventListener('pointerleave', () => { S.hover = -1; });
 
   // ---------- show me ----------
-  function scene(o: { id: string; off?: number[]; pin?: number }) {
+  function scene(o: { id: string; off?: number[]; pin?: number; view?: 'network' | 'rules' }) {
+    if (o.view) showView(o.view);
     S.sentence = o.id;
     sentences.select(o.id);
     S.since = performance.now();
@@ -527,12 +777,13 @@ import { SENTENCES } from '../../../lib/ffn-memory';
     S.pin = o.pin ?? -1;
   }
   tries({
-    net: () => scene({ id: 'france' }),
-    count: () => scene({ id: 'japan', pin: 0 }),
+    net: () => scene({ id: 'france', view: 'network' }),
+    count: () => scene({ id: 'japan', pin: 0, view: 'network' }),
+    rules: () => scene({ id: 'france', view: 'rules' }),
     add: () => scene({ id: 'country' }),
     tear: () => scene({ id: 'france', off: [0], pin: 0 }),
     hello: () => scene({ id: 'hello' }),
-    symbols: () => scene({ id: 'france', pin: 1 }),
+    symbols: () => scene({ id: 'france', pin: 1, view: 'network' }),
   });
 
   requestAnimationFrame(frame);
